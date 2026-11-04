@@ -128,7 +128,8 @@ Em todos os modos, o log legível fica em `%LOCALAPPDATA%\SimpleOrchestrator\liv
 
 | Comando | Para que serve |
 | --- | --- |
-| `delegate` | Inicia (ou reaproveita) uma execução, roda o worker e devolve o resultado em JSON. |
+| `delegate` | Inicia (ou reaproveita) uma execução, roda o worker e devolve o resultado em JSON. Com `--detach`, roda em segundo plano e responde na hora. |
+| `collect --run-key <k> --task-id <t> --attempt-id <a>` | Lê o resultado de um `delegate --detach`. Código `3` enquanto o worker ainda trabalha. |
 | `status --run-id <id> [--recover]` | Mostra o estado salvo de uma execução e recupera após interrupção. Se você só tem o `--run-key`, o `run_id` correspondente está em `%LOCALAPPDATA%\SimpleOrchestrator\run_keys.json`. |
 | `ack --run-id <id> --task-id <t> --attempt-id <a>` | Confirma que a maestra processou o resultado (ou use `--auto-ack` no `delegate`). |
 | `finish --run-id <id>` | Encerra a execução depois que todas as entregas foram confirmadas. |
@@ -148,8 +149,20 @@ Principais opções do `delegate` (veja todas com `simple-orchestrator delegate 
 | `--worker-chat-title` | Título do chat novo. |
 | `--timeout` | Limite em segundos (padrão: sem limite; espera o fim do turno). |
 | `--auto-ack` | Confirma o recebimento automaticamente. |
+| `--detach` | Roda a delegação num processo oculto em segundo plano e devolve na hora o comando `collect`. Quando o worker termina, aparece uma notificação do Windows. Exige `--run-key` ou `--run-id`. |
 
 O JSON de resposta traz `ok`, `event.summary` (a resposta do worker), `event.observed_model`, `event.usage` e `inference_calls_during_wait`, que deve ser sempre `0`: a ponte espera sem chamar nenhum modelo.
+
+### Delegar sem esperar (`--detach`)
+
+O Codex não tem como ser acordado por um processo externo: enquanto o `delegate` roda, o chat precisa voltar ao modelo de tempos em tempos para continuar esperando, e cada retorno é uma chamada com todo o contexto do chat. Com `--detach`, o chat encerra o turno na hora e não gasta nada enquanto o worker trabalha:
+
+1. `delegate --detach ...` valida a tarefa, inicia a ponte em segundo plano e devolve `{"status": "dispatched", "collect": "..."}`.
+2. O worker trabalha normalmente (a janela ao vivo abre do mesmo jeito).
+3. No fim do turno, a ponte grava o resultado em `%LOCALAPPDATA%\SimpleOrchestrator\detached\` e mostra uma notificação do Windows.
+4. Você pede no chat "pegue o resultado", e o agente roda o `collect`, que devolve o mesmo JSON do `delegate` síncrono.
+
+O retorno não é automático: é você quem avisa o chat. No Antigravity isso não é necessário, porque ele já acorda o chat quando um comando em segundo plano termina.
 
 ## O que a ponte faz na sua máquina
 
@@ -158,7 +171,7 @@ O JSON de resposta traz `ok`, `event.summary` (a resposta do worker), `event.obs
 - **Workers sem confirmação por comando.** O Codex roda com `--ask-for-approval never`, e o Antigravity com `--dangerously-skip-permissions`. Use em projetos confiáveis e peça limites claros (por exemplo, "somente leitura").
 - **Históricos dos apps.** Para o chat delegado aparecer no Codex e no Antigravity, a ponte atualiza os arquivos locais deles (`~/.codex/state_5.sqlite` e `session_index.jsonl`; `~/.gemini/antigravity*/conversation_summaries.db`). Esses formatos não são públicos e podem mudar em atualizações dos apps.
 - **MCPs do Antigravity (só nos modos sem tela: `--watch-native=false` ou `--no-watch`).** Para o `agy` sem tela não travar, a ponte esvazia temporariamente `mcpServers` em `~/.gemini/config/mcp_config.json` e restaura os bytes originais no fim, conferindo o SHA-256. Durante essa janela, novos `agy` iniciam sem MCPs.
-- **Janelas.** A ponte tenta criar a janela do worker fora do grupo de processos de quem chamou (direto ou via WMI), para ela continuar aberta depois que o comando termina. Se o Windows não permitir nenhum dos dois, a janela abre mesmo assim, mas fecha quando o comando da maestra terminar.
+- **Janelas.** Com o Windows Terminal instalado, o worker abre numa janela nova com o perfil **Windows PowerShell** e um título fixo (`Simple Orchestrator · agy` ou `· codex`). Para voltar ao console clássico, defina `SIMPLE_ORCHESTRATOR_CONSOLE=classic`. Sem o Windows Terminal, a ponte tenta criar a janela fora do grupo de processos de quem chamou (direto ou via WMI), para ela continuar aberta depois que o comando termina. Se o Windows não permitir nenhum dos dois, a janela abre mesmo assim, mas fecha quando o comando da maestra terminar.
 - **Estado.** Diário, outbox e logs ficam em `%LOCALAPPDATA%\SimpleOrchestrator`.
 
 ## Solução de problemas

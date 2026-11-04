@@ -1,0 +1,255 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jovemcleb/simple-orchestrator/internal/store"
+)
+
+// exitStillRunning is returned by collect while the detached delegate runs.
+const exitStillRunning = 3
+
+// Platform hooks; tests replace them so no real process or toast is created.
+var (
+	detachedStarter func(exe string, args []string, dir string) (pid int, method string, err error) = startDetachedProcess
+	processAlive    func(pid int) bool                                                              = isProcessAlive
+	notifier        func(title, body string) error                                                  = showNotification
+)
+
+type detachedPending struct {
+	PID       int       `json:"pid"`
+	Method    string    `json:"method"`
+	StartedAt time.Time `json:"started_at"`
+}
+
+type detachedResult struct {
+	ExitCode   int             `json:"exit_code"`
+	FinishedAt time.Time       `json:"finished_at"`
+	Output     json.RawMessage `json:"output"`
+}
+
+func detachedKey(runKey, runID, taskID, attemptID string) string {
+	key := runKey
+	if key == "" {
+		key = runID
+	}
+	clean := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+				return r
+			}
+			return '_'
+		}, s)
+	}
+	return clean(key) + "__" + clean(taskID) + "__" + clean(attemptID)
+}
+
+func detachedPaths(baseDir, key string) (result, pending string) {
+	dir := filepath.Join(baseDir, "detached")
+	return filepath.Join(dir, key+".result.json"), filepath.Join(dir, key+".pending.json")
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func readPending(path string) (*detachedPending, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var p detachedPending
+	if err := json.Unmarshal(b, &p); err != nil {
+		return nil, err
+	}
+	return &p, nil
+}
+
+// spawnDetached starts this same delegate in a hidden background process and
+// returns at once, so the calling chat can end its turn instead of polling.
+func spawnDetached(args []string, baseDir, key, collectCmd string, stdout, stderr io.Writer) int {
+	resultPath, pendingPath := detachedPaths(baseDir, key)
+	if p, err := readPending(pendingPath); err == nil && processAlive(p.PID) {
+		if _, err := os.Stat(resultPath); err != nil {
+			writeErrorJSON(stderr, fmt.Errorf("já existe uma delegação desacoplada em execução para esta chave (pid %d); use %q para acompanhar", p.PID, collectCmd))
+			return 1
+		}
+	}
+	_ = os.Remove(resultPath)
+	_ = os.Remove(pendingPath)
+
+	exe, err := os.Executable()
+	if err != nil {
+		writeErrorJSON(stderr, err)
+		return 1
+	}
+	child := append(append([]string{"delegate"}, args...), "--detach=false", "--result-file", resultPath, "--notify=true")
+	wd, _ := os.Getwd()
+	pid, method, err := detachedStarter(exe, child, wd)
+	if err != nil {
+		writeErrorJSON(stderr, fmt.Errorf("não foi possível iniciar a delegação em segundo plano: %w", err))
+		return 1
+	}
+	pb, _ := json.Marshal(detachedPending{PID: pid, Method: method, StartedAt: time.Now().UTC()})
+	if err := writeFileAtomic(pendingPath, pb); err != nil {
+		writeErrorJSON(stderr, err)
+		return 1
+	}
+	_ = writeJSON(stdout, map[string]any{
+		"ok":          true,
+		"status":      "dispatched",
+		"detached":    true,
+		"pid":         pid,
+		"method":      method,
+		"result_file": resultPath,
+		"collect":     collectCmd,
+		"message":     "Delegação iniciada em segundo plano. Uma notificação do Windows avisa quando o worker terminar; então rode o comando de collect.",
+	})
+	return 0
+}
+
+// finishDetached persists the child's output for collect and notifies the user.
+func finishDetached(resultPath string, code int, out, errOut []byte, notify bool, taskID string) int {
+	raw := json.RawMessage(strings.TrimSpace(string(out)))
+	if !json.Valid(raw) || len(raw) == 0 {
+		raw = json.RawMessage(strings.TrimSpace(string(errOut)))
+	}
+	if !json.Valid(raw) || len(raw) == 0 {
+		msg, _ := json.Marshal(map[string]any{"ok": false, "error": "a delegação terminou sem saída JSON", "exit_code": code})
+		raw = msg
+	}
+	b, _ := json.MarshalIndent(detachedResult{ExitCode: code, FinishedAt: time.Now().UTC(), Output: raw}, "", "  ")
+	writeErr := writeFileAtomic(resultPath, b)
+	_ = os.Remove(strings.TrimSuffix(resultPath, ".result.json") + ".pending.json")
+	if notify {
+		title, body := notificationText(taskID, code, raw)
+		if writeErr != nil {
+			body = "Não foi possível gravar o resultado: " + writeErr.Error()
+		}
+		_ = notifier(title, body)
+	}
+	if writeErr != nil {
+		return 1
+	}
+	return code
+}
+
+func notificationText(taskID string, code int, raw json.RawMessage) (string, string) {
+	var v struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+		Event struct {
+			Summary string `json:"summary"`
+		} `json:"event"`
+	}
+	_ = json.Unmarshal(raw, &v)
+	title := fmt.Sprintf("Simple Orchestrator: %s concluída", taskID)
+	detail := v.Event.Summary
+	if code != 0 || !v.OK {
+		title = fmt.Sprintf("Simple Orchestrator: %s falhou", taskID)
+		if detail == "" {
+			detail = v.Error
+		}
+	}
+	detail = strings.Join(strings.Fields(detail), " ")
+	if utf8.RuneCountInString(detail) > 160 {
+		detail = string([]rune(detail)[:160]) + "…"
+	}
+	body := "Peça no chat: \"pegue o resultado da delegação\"."
+	if detail != "" {
+		body = detail + "\n" + body
+	}
+	return title, body
+}
+
+func runCollect(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("collect", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	stateDir := fs.String("state-dir", "", "Override state directory")
+	runKey := fs.String("run-key", "", "Run key used with delegate --detach")
+	runID := fs.String("run-id", "", "Run ID used with delegate --detach (when no run key was given)")
+	taskID := fs.String("task-id", "task-1", "Task ID")
+	attemptID := fs.String("attempt-id", "att-1", "Attempt ID")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if strings.TrimSpace(*runKey) == "" && strings.TrimSpace(*runID) == "" {
+		writeErrorJSON(stderr, errors.New("--run-key or --run-id is required"))
+		return 2
+	}
+	st, err := store.New(*stateDir)
+	if err != nil {
+		writeErrorJSON(stderr, err)
+		return 1
+	}
+	key := detachedKey(strings.TrimSpace(*runKey), strings.TrimSpace(*runID), strings.TrimSpace(*taskID), strings.TrimSpace(*attemptID))
+	resultPath, pendingPath := detachedPaths(st.BaseDir(), key)
+
+	if b, err := os.ReadFile(resultPath); err == nil {
+		var r detachedResult
+		if err := json.Unmarshal(b, &r); err != nil {
+			writeErrorJSON(stderr, fmt.Errorf("resultado ilegível em %s: %w", resultPath, err))
+			return 1
+		}
+		_ = writeJSON(stdout, r.Output)
+		return r.ExitCode
+	}
+	p, err := readPending(pendingPath)
+	if err != nil {
+		writeErrorJSON(stderr, fmt.Errorf("nenhuma delegação desacoplada encontrada para esta chave (%s)", key))
+		return 1
+	}
+	if processAlive(p.PID) {
+		_ = writeJSON(stdout, map[string]any{
+			"ok":         false,
+			"done":       false,
+			"status":     "running",
+			"pid":        p.PID,
+			"started_at": p.StartedAt,
+			"message":    "O worker ainda está trabalhando. Não fique consultando: encerre o turno e aguarde a notificação.",
+		})
+		return exitStillRunning
+	}
+	writeErrorJSON(stderr, fmt.Errorf("o processo da delegação (pid %d) terminou sem gravar resultado; use status --run-id <id> --recover", p.PID))
+	return 1
+}
+
+func collectCommand(runKey, runID, taskID, attemptID, stateDir string) string {
+	parts := []string{"simple-orchestrator", "collect"}
+	if runKey != "" {
+		parts = append(parts, "--run-key", quoteArg(runKey))
+	} else {
+		parts = append(parts, "--run-id", quoteArg(runID))
+	}
+	parts = append(parts, "--task-id", quoteArg(taskID), "--attempt-id", quoteArg(attemptID))
+	if stateDir != "" {
+		parts = append(parts, "--state-dir", quoteArg(stateDir))
+	}
+	return strings.Join(parts, " ")
+}
+
+func quoteArg(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\"'`$;&|") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}

@@ -66,7 +66,17 @@ Chat do worker:
 
 ### Como esperar sem gastar inferência
 
-- **Codex**: execute o `delegate` e aguarde o comando terminar, sem polling paralelo. **Execute o comando fora do sandbox** (peça aprovação ou escalação): dentro do sandbox a ponte não consegue gravar o estado em `%LOCALAPPDATA%\SimpleOrchestrator` nem abrir a janela do worker (`Access is denied`).
+- **Codex (padrão: `--detach`)**: o Codex não pode ser acordado por um processo externo. Enquanto um comando roda, o shell devolve o controle ao modelo a cada `yield_time_ms`, e **cada retorno é uma chamada completa ao modelo com todo o contexto do chat**. Por isso, delegue desacoplado:
+  1. Acrescente `--detach` ao comando acima (com `--run-key`). Ele valida a tarefa, inicia a ponte em segundo plano e responde em segundos com `"status": "dispatched"` e o comando `collect`.
+  2. Diga ao usuário que o worker está trabalhando na janela dele, que uma notificação do Windows avisará o fim e que ele deve pedir "pegue o resultado". Mostre o comando `collect`. **Encerre o turno**: não consulte o status, não espere, não rode outros comandos.
+  3. Quando o usuário pedir o resultado, rode uma única vez:
+     ```powershell
+     & "$env:LOCALAPPDATA\Programs\simple-orchestrator\simple-orchestrator.exe" collect --run-key "<chave>" --task-id "task-01" --attempt-id "att-01"
+     ```
+     Código `0`: o JSON é o mesmo do `delegate` síncrono. Código `1`: falha, leia `event.summary` ou `error`. Código `3`: o worker ainda está trabalhando; avise o usuário e encerre o turno de novo, sem repetir a consulta.
+- **Codex síncrono** (só se o usuário pedir para esperar no chat): rode sem `--detach`. Abra o comando com `yield_time_ms: 30000` e, enquanto ele roda, use apenas `write_stdin` vazio (`chars: ""`) com `yield_time_ms: 300000`. Entre uma consulta e outra, não escreva mensagens nem rode outros comandos.
+- Nos dois casos, **execute fora do sandbox** (peça aprovação ou escalação): dentro do sandbox a ponte não consegue gravar o estado em `%LOCALAPPDATA%\SimpleOrchestrator` nem abrir a janela do worker (`Access is denied`).
+- Se o chat atual já tiver muito contexto, sugira ao usuário delegar a partir de um chat novo e enxuto.
 - **Antigravity**: se o `run_command` passar o comando para segundo plano, **encerre o turno** sem ficar consultando o status; o Antigravity acorda o chat quando o comando terminar.
 
 ### Acompanhamento ao vivo (padrão)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,8 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer, custom
 		return runAck(rest, stdout, stderr)
 	case "finish":
 		return runFinish(rest, stdout, stderr)
+	case "collect":
+		return runCollect(rest, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, "simple-orchestrator "+version)
 		return 0
@@ -56,6 +59,8 @@ func printUsage(w io.Writer) {
 
 Subcommands:
   delegate   Start or reuse a run, execute a worker task synchronously, and output structured JSON event
+             (--detach runs it in the background and returns at once)
+  collect    Read the result of a delegate --detach (exit 3 while still running)
   status     Inspect or recover a persisted run snapshot
   ack        Acknowledge receipt/processing of a worker event
   finish     Complete and close a run after all deliveries are acknowledged
@@ -121,7 +126,7 @@ func buildEngine(stateDir, agyCLI, codexCLI, mcpConfig string, skipMCP bool, cus
 	return eng, st, nil
 }
 
-func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, customWorkers map[protocol.Provider]runtime.WorkerRunner) int {
+func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, customWorkers map[protocol.Provider]runtime.WorkerRunner) (code int) {
 	fs := flag.NewFlagSet("delegate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
@@ -158,6 +163,10 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 	fs.BoolVar(&noWatch, "no-watch", false, "Open no window at all: workers run headless with the structured stream (the live log is still written)")
 	fs.BoolVar(&nativeWatch, "watch-native", true, "Open the worker's interactive CLI screen in its own window with the task as the first prompt; the bridge returns when that turn ends (validated from the CLI's session files) and the window stays open. Use --watch-native=false for the headless worker plus the read-only follow-along log terminal. Closing the window before the turn ends aborts the task")
 
+	detach := fs.Bool("detach", false, "Run the delegation in a hidden background process and return at once; a Windows notification announces the end and `collect` returns the result. Requires --run-key or --run-id")
+	resultFile := fs.String("result-file", "", "Internal: file where a detached delegation writes its JSON result")
+	notify := fs.Bool("notify", false, "Show a Windows notification when the delegation ends (set automatically by --detach)")
+
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -165,10 +174,12 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		return 2
 	}
 
-	eng, _, err := buildEngine(*stateDir, *agyCLI, *codexCLI, *mcpConfig, *skipMCP, customWorkers)
-	if err != nil {
-		writeErrorJSON(stderr, err)
-		return 1
+	if *resultFile != "" && !*detach {
+		var outBuf, errBuf bytes.Buffer
+		stdout, stderr = &outBuf, &errBuf
+		defer func() {
+			code = finishDetached(*resultFile, code, outBuf.Bytes(), errBuf.Bytes(), *notify, strings.TrimSpace(*taskID))
+		}()
 	}
 
 	cmd := protocol.CommandEnvelope{
@@ -202,6 +213,30 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 			Acceptance:  strings.TrimSpace(*acceptance),
 			Prompt:      strings.TrimSpace(*prompt),
 		},
+	}
+
+	if *detach {
+		if cmd.RunKey == "" && cmd.RunID == "" {
+			writeErrorJSON(stderr, errors.New("--detach requires --run-key or --run-id so collect can find the result"))
+			return 2
+		}
+		if err := cmd.Validate(); err != nil {
+			writeErrorJSON(stderr, err)
+			return 1
+		}
+		st, err := store.New(*stateDir)
+		if err != nil {
+			writeErrorJSON(stderr, err)
+			return 1
+		}
+		key := detachedKey(cmd.RunKey, cmd.RunID, cmd.TaskID, cmd.AttemptID)
+		return spawnDetached(args, st.BaseDir(), key, collectCommand(cmd.RunKey, cmd.RunID, cmd.TaskID, cmd.AttemptID, *stateDir), stdout, stderr)
+	}
+
+	eng, _, err := buildEngine(*stateDir, *agyCLI, *codexCLI, *mcpConfig, *skipMCP, customWorkers)
+	if err != nil {
+		writeErrorJSON(stderr, err)
+		return 1
 	}
 
 	ev, duplicate, err := eng.Delegate(ctx, cmd)
