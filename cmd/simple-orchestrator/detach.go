@@ -58,6 +58,36 @@ func detachedPaths(baseDir, key string) (result, pending string) {
 	return filepath.Join(dir, key+".result.json"), filepath.Join(dir, key+".pending.json")
 }
 
+func summaryFilePath(resultPath string) string {
+	return strings.TrimSuffix(resultPath, ".result.json") + ".summary.md"
+}
+
+func extractDetachedInfo(raw json.RawMessage) (ok bool, summary, errMsg string) {
+	var v struct {
+		OK    bool   `json:"ok"`
+		Error string `json:"error"`
+		Event struct {
+			Summary string `json:"summary"`
+		} `json:"event"`
+	}
+	_ = json.Unmarshal(raw, &v)
+	return v.OK, v.Event.Summary, v.Error
+}
+
+func writeSummaryFile(summaryPath, summary, errMsg string) error {
+	text := summary
+	if strings.TrimSpace(text) == "" {
+		text = errMsg
+	}
+	if strings.TrimSpace(text) == "" {
+		return nil
+	}
+	if !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	return writeFileAtomic(summaryPath, []byte(text))
+}
+
 func writeFileAtomic(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
@@ -112,14 +142,15 @@ func spawnDetached(args []string, baseDir, key, collectCmd string, stdout, stder
 		return 1
 	}
 	_ = writeJSON(stdout, map[string]any{
-		"ok":          true,
-		"status":      "dispatched",
-		"detached":    true,
-		"pid":         pid,
-		"method":      method,
-		"result_file": resultPath,
-		"collect":     collectCmd,
-		"message":     "Delegação iniciada em segundo plano. Uma notificação do Windows avisa quando o worker terminar; então rode o comando de collect.",
+		"ok":           true,
+		"status":       "dispatched",
+		"detached":     true,
+		"pid":          pid,
+		"method":       method,
+		"result_file":  resultPath,
+		"summary_file": summaryFilePath(resultPath),
+		"collect":      collectCmd,
+		"message":      "Delegação iniciada em segundo plano. Uma notificação do Windows avisa quando o worker terminar; então rode o comando de collect.",
 	})
 	return 0
 }
@@ -136,6 +167,8 @@ func finishDetached(resultPath string, code int, out, errOut []byte, notify bool
 	}
 	b, _ := json.MarshalIndent(detachedResult{ExitCode: code, FinishedAt: time.Now().UTC(), Output: raw}, "", "  ")
 	writeErr := writeFileAtomic(resultPath, b)
+	_, summary, errMsg := extractDetachedInfo(raw)
+	_ = writeSummaryFile(summaryFilePath(resultPath), summary, errMsg)
 	_ = os.Remove(strings.TrimSuffix(resultPath, ".result.json") + ".pending.json")
 	if notify {
 		title, body := notificationText(taskID, code, raw)
@@ -151,20 +184,13 @@ func finishDetached(resultPath string, code int, out, errOut []byte, notify bool
 }
 
 func notificationText(taskID string, code int, raw json.RawMessage) (string, string) {
-	var v struct {
-		OK    bool   `json:"ok"`
-		Error string `json:"error"`
-		Event struct {
-			Summary string `json:"summary"`
-		} `json:"event"`
-	}
-	_ = json.Unmarshal(raw, &v)
+	ok, summary, errMsg := extractDetachedInfo(raw)
 	title := fmt.Sprintf("Simple Orchestrator: %s concluída", taskID)
-	detail := v.Event.Summary
-	if code != 0 || !v.OK {
+	detail := summary
+	if code != 0 || !ok {
 		title = fmt.Sprintf("Simple Orchestrator: %s falhou", taskID)
 		if detail == "" {
-			detail = v.Error
+			detail = errMsg
 		}
 	}
 	detail = strings.Join(strings.Fields(detail), " ")
@@ -186,6 +212,7 @@ func runCollect(args []string, stdout, stderr io.Writer) int {
 	runID := fs.String("run-id", "", "Run ID used with delegate --detach (when no run key was given)")
 	taskID := fs.String("task-id", "task-1", "Task ID")
 	attemptID := fs.String("attempt-id", "att-1", "Attempt ID")
+	summaryOnly := fs.Bool("summary-only", false, "Print only the raw untruncated event summary (plain text/Markdown)")
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			return 0
@@ -203,6 +230,7 @@ func runCollect(args []string, stdout, stderr io.Writer) int {
 	}
 	key := detachedKey(strings.TrimSpace(*runKey), strings.TrimSpace(*runID), strings.TrimSpace(*taskID), strings.TrimSpace(*attemptID))
 	resultPath, pendingPath := detachedPaths(st.BaseDir(), key)
+	summaryPath := summaryFilePath(resultPath)
 
 	if b, err := os.ReadFile(resultPath); err == nil {
 		var r detachedResult
@@ -210,7 +238,31 @@ func runCollect(args []string, stdout, stderr io.Writer) int {
 			writeErrorJSON(stderr, fmt.Errorf("resultado ilegível em %s: %w", resultPath, err))
 			return 1
 		}
-		_ = writeJSON(stdout, r.Output)
+		_, summary, errMsg := extractDetachedInfo(r.Output)
+		if *summaryOnly {
+			text := summary
+			if strings.TrimSpace(text) == "" {
+				text = errMsg
+			}
+			if strings.TrimSpace(text) == "" {
+				text = string(r.Output)
+			}
+			if text != "" && !strings.HasSuffix(text, "\n") {
+				text += "\n"
+			}
+			_, _ = io.WriteString(stdout, text)
+			return r.ExitCode
+		}
+		if _, statErr := os.Stat(summaryPath); os.IsNotExist(statErr) {
+			_ = writeSummaryFile(summaryPath, summary, errMsg)
+		}
+		var outMap map[string]any
+		if json.Unmarshal(r.Output, &outMap) == nil && outMap != nil {
+			outMap["summary_file"] = summaryPath
+			_ = writeJSON(stdout, outMap)
+		} else {
+			_ = writeJSON(stdout, r.Output)
+		}
 		return r.ExitCode
 	}
 	p, err := readPending(pendingPath)

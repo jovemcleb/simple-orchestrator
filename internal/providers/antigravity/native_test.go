@@ -2,6 +2,9 @@ package antigravity
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -79,10 +82,15 @@ func nativeCmd() protocol.CommandEnvelope {
 }
 
 func TestRunNative_SucceedsWhenIdleWithFinalAnswer(t *testing.T) {
-	h, p := newHarness(agyTurnState{}, running(), idle(agyStep{Type: "PLANNER_RESPONSE", Status: "DONE", ToolCalls: 1, InputTokens: 10}, finalStep("MYO_OK")))
+	final := finalStep("MYO_OK")
+	final.Model = "gemini-3.8-flash-low"
+	h, p := newHarness(agyTurnState{}, running(), idle(agyStep{Type: "PLANNER_RESPONSE", Status: "DONE", ToolCalls: 1, Model: "gemini-3.8-flash-low", InputTokens: 10}, final))
 	res, err := h.a.RunTask(context.Background(), nativeCmd())
 	if err != nil || res.Status != protocol.StatusSucceeded || res.Summary != "MYO_OK" || res.WorkerSessionID != "conv-1" {
 		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if res.ObservedModel != "gemini-3.8-flash-low" {
+		t.Errorf("ObservedModel = %q, want %q", res.ObservedModel, "gemini-3.8-flash-low")
 	}
 	if res.Usage == nil || res.Usage.InputTokens != 110 || res.Usage.CacheReadTokens != 50 || res.Usage.TotalTokens != 115 {
 		t.Errorf("usage: %+v", res.Usage)
@@ -170,7 +178,16 @@ func TestBuildInteractiveArgs_Resume(t *testing.T) {
 	cmd.WorkerSessionID = "conv-9"
 	cmd.WorkerProject = "proj"
 	j := strings.Join(a.buildInteractiveArgs(cmd, "P"), " ")
-	for _, want := range []string{"--conversation conv-9", "--project proj", "--mode auto", "--dangerously-skip-permissions", "--effort low", "-i P"} {
+	for _, want := range []string{
+		"--conversation conv-9",
+		"--project proj",
+		"--mode auto",
+		"--dangerously-skip-permissions",
+		`--settings {"model":"gemini-3.8-flash-low"}`,
+		"--model gemini-3.8-flash-low",
+		"--effort low",
+		"-i P",
+	} {
 		if !strings.Contains(j, want) {
 			t.Errorf("missing %q in %q", want, j)
 		}
@@ -205,5 +222,158 @@ func TestRunNative_ResumeRefusedWhenConversationOpenInAnotherAgy(t *testing.T) {
 	res, err := h.a.RunTask(context.Background(), cmd)
 	if err == nil || h.argv != nil || !strings.Contains(res.Summary, "já está aberta") {
 		t.Fatalf("res=%+v err=%v argv=%v", res, err, h.argv)
+	}
+}
+
+func TestRunNative_OrchestratorNeon_RejectsSilentFallbackToHydrogen(t *testing.T) {
+	// Simulates settings.json defaulting to Hydrogen while caller asks for Orchestrator (Neon) + Effort "medium",
+	// and step 1 comes back running on gemini-4-hydrogen-high while the turn is still RUNNING.
+	h, _ := newHarness(agyTurnState{
+		ConversationID: "conv-neon-fail",
+		FoundInput:     true,
+		Status:         "CASCADE_RUN_STATUS_RUNNING",
+		NotFullyIdle:   true,
+		Steps: []agyStep{
+			{Type: "PLANNER_RESPONSE", Status: "DONE", Model: "gemini-4-hydrogen-high", InputTokens: 200, OutputTokens: 50},
+		},
+	})
+	cmd := nativeCmd()
+	cmd.Profile.RequestedModel = "gemini-pro-orchestrator-neon"
+	cmd.Profile.Effort = "medium"
+
+	res, err := h.a.RunTask(context.Background(), cmd)
+	if err == nil {
+		t.Fatalf("expected error on silent fallback to Hydrogen, got res=%+v", res)
+	}
+	if res.Status != protocol.StatusFailed {
+		t.Fatalf("Status = %q, want %q", res.Status, protocol.StatusFailed)
+	}
+	if res.ObservedModel != "gemini-4-hydrogen-high" {
+		t.Fatalf("ObservedModel = %q, want %q", res.ObservedModel, "gemini-4-hydrogen-high")
+	}
+	if !strings.Contains(res.Summary, "R04") && !strings.Contains(res.Summary, "substituição silenciosa") {
+		t.Fatalf("Summary should cite R04 / silent substitution, got %q", res.Summary)
+	}
+	if !h.killed.Load() {
+		t.Fatal("window must be killed immediately when a disallowed model starts")
+	}
+	joined := strings.Join(h.argv, " ")
+	if strings.Contains(joined, "--effort") {
+		t.Errorf("Orchestrator Neon must omit --effort, got argv: %q", h.argv)
+	}
+	for _, want := range []string{`--settings {"model":"gemini-pro-orchestrator-neon"}`, "--model gemini-pro-orchestrator-neon"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("argv missing %q: %q", want, h.argv)
+		}
+	}
+}
+
+func TestRunNative_OrchestratorNeon_AllowsPlannerNeonThenExecutorHydrogen(t *testing.T) {
+	final := finalStep("MYO_NEON_OK")
+	final.Model = "gemini-4-hydrogen-high"
+	h, _ := newHarness(
+		running(),
+		idle(
+			agyStep{Type: "PLANNER_RESPONSE", Status: "DONE", ToolCalls: 1, Model: "gemini-4-neon-high", InputTokens: 300, OutputTokens: 40},
+			final,
+		),
+	)
+	cmd := nativeCmd()
+	cmd.Profile.RequestedModel = "gemini-pro-orchestrator-neon"
+	cmd.Profile.Effort = "medium"
+
+	res, err := h.a.RunTask(context.Background(), cmd)
+	if err != nil || res.Status != protocol.StatusSucceeded || res.Summary != "MYO_NEON_OK" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if res.ObservedModel != "gemini-4-neon-high -> gemini-4-hydrogen-high" {
+		t.Fatalf("ObservedModel = %q, want %q", res.ObservedModel, "gemini-4-neon-high -> gemini-4-hydrogen-high")
+	}
+	if h.killed.Load() {
+		t.Fatal("window must stay open after valid Plan & Execute Orchestrator Neon completion")
+	}
+}
+
+func TestRunNative_OrchestratorNeon_AllowsPlannerNeonThenFlashWorkerExecutor(t *testing.T) {
+	final := finalStep("MYO_FLASH_WORKER_OK")
+	final.Model = "gemini-flash-worker-agy"
+	h, _ := newHarness(
+		running(),
+		idle(
+			agyStep{Type: "PLANNER_RESPONSE", Status: "DONE", ToolCalls: 1, Model: "gemini-4-neon-high", InputTokens: 200, OutputTokens: 30},
+			final,
+		),
+	)
+	cmd := nativeCmd()
+	cmd.Profile.RequestedModel = "gemini-pro-orchestrator-neon"
+	cmd.Profile.Effort = ""
+
+	res, err := h.a.RunTask(context.Background(), cmd)
+	if err != nil || res.Status != protocol.StatusSucceeded || res.Summary != "MYO_FLASH_WORKER_OK" {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+	if res.ObservedModel != "gemini-4-neon-high -> gemini-flash-worker-agy" {
+		t.Fatalf("ObservedModel = %q, want %q", res.ObservedModel, "gemini-4-neon-high -> gemini-flash-worker-agy")
+	}
+}
+
+func TestPythonTurnProbe_ReadsFullTranscriptWhenCompactIsTruncated(t *testing.T) {
+	base := t.TempDir()
+	cid := "conv-full-1"
+	logsDir := filepath.Join(base, "brain", cid, ".system_generated", "logs")
+	if err := os.MkdirAll(logsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nonce := "myo-attempt-run-1-task-1-att-1-12345"
+	fullPrompt := strings.Repeat("A", 5000) + "\n[" + nonce + "]"
+	fullAnswer := strings.Repeat("Z", 10000)
+
+	compactLines := []map[string]any{
+		{"type": "USER_INPUT", "status": "DONE", "content": fullPrompt[:4000], "truncated_fields": []string{"content"}},
+		{"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-4-neon-high", "content": fullAnswer[:4000], "truncated_fields": []string{"content"}},
+	}
+	fullLines := []map[string]any{
+		{"type": "USER_INPUT", "status": "DONE", "content": fullPrompt},
+		{"type": "PLANNER_RESPONSE", "status": "DONE", "model": "gemini-4-neon-high", "content": fullAnswer, "input_tokens": 100, "output_tokens": 50},
+	}
+	writeJSONL := func(p string, rows []map[string]any) {
+		var b strings.Builder
+		for _, r := range rows {
+			line, _ := json.Marshal(r)
+			b.Write(line)
+			b.WriteByte('\n')
+		}
+		if err := os.WriteFile(p, []byte(b.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeJSONL(filepath.Join(logsDir, "transcript.jsonl"), compactLines)
+	writeJSONL(filepath.Join(logsDir, "transcript_full.jsonl"), fullLines)
+
+	st, err := pythonTurnProbeWithBase(context.Background(), base, nonce, time.Now().Add(-time.Minute), "")
+	if err != nil {
+		t.Fatalf("pythonTurnProbeWithBase error = %v", err)
+	}
+	if st.ConversationID != cid || !st.FoundInput {
+		t.Fatalf("expected cid=%q and FoundInput=true, got %+v", cid, st)
+	}
+	if len(st.Steps) != 1 || len(st.Steps[0].Content) != len(fullAnswer) || st.Steps[0].Model != "gemini-4-neon-high" {
+		t.Fatalf("expected full untruncated 10KB content, got steps=%+v", st.Steps)
+	}
+}
+
+func TestHasCandidateFinalOrError(t *testing.T) {
+	t.Parallel()
+	if hasCandidateFinalOrError(nil) {
+		t.Fatal("empty steps must not be candidate")
+	}
+	if hasCandidateFinalOrError([]agyStep{{Type: "PLANNER_RESPONSE", Status: "DONE", ToolCalls: 1, Content: "working"}}) {
+		t.Fatal("step with tool calls must not trigger final candidate")
+	}
+	if !hasCandidateFinalOrError([]agyStep{{Type: "PLANNER_RESPONSE", Status: "DONE", ToolCalls: 0, Content: "done"}}) {
+		t.Fatal("final PLANNER_RESPONSE without tool calls must trigger candidate")
+	}
+	if !hasCandidateFinalOrError([]agyStep{{Type: "SYSTEM", Status: "ERROR", Content: "boom"}}) {
+		t.Fatal("ERROR status must trigger candidate")
 	}
 }

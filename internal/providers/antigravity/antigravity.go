@@ -78,7 +78,7 @@ func (a *Adapter) BuildArgs(cmd protocol.CommandEnvelope) []string {
 		args = append(args, "--project", strings.TrimSpace(cmd.WorkerProject))
 	}
 	if model != "" && model != "default" {
-		args = append(args, "--model", model)
+		args = append(args, "--settings", fmt.Sprintf("{\"model\":%q}", model), "--model", model)
 	}
 	if effort != "" {
 		args = append(args, "--effort", effort)
@@ -595,6 +595,14 @@ func (a *Adapter) RunTask(ctx context.Context, cmd protocol.CommandEnvelope) (re
 	if res.WorkerSessionID != "" {
 		syncIDE(res.WorkerSessionID, true)
 	}
+	if parseErr == nil && res.ObservedModel != "" && res.ObservedModel != "unknown" {
+		if badModel := findDisallowedModelList(cmd.Profile.RequestedModel, cmd.Profile.Effort, strings.Split(res.ObservedModel, " -> ")); badModel != "" {
+			msg := fmt.Sprintf("o Antigravity respondeu com o modelo %q, diferente do solicitado (%s); substituição silenciosa rejeitada (R04)", badModel, cmd.Profile.RequestedModel)
+			res.Status = protocol.StatusFailed
+			res.Summary = msg
+			return res, errors.New(msg)
+		}
+	}
 	return res, parseErr
 }
 
@@ -623,6 +631,7 @@ func ParseStreamJSONL(stdout, stderr []byte, exitErr error, fallbackSessionID st
 	var resultCount int
 	var finalStatus string
 	var finalResponse string
+	var observedModels []string
 
 	scanner := bufio.NewScanner(bytes.NewReader(stdout))
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
@@ -638,8 +647,9 @@ func ParseStreamJSONL(stdout, stderr []byte, exitErr error, fallbackSessionID st
 		if ev.ConversationID != "" {
 			res.WorkerSessionID = ev.ConversationID
 		}
-		if ev.Model != "" {
-			res.ObservedModel = ev.Model
+		if m := strings.TrimSpace(ev.Model); m != "" {
+			observedModels = appendUniqueModel(observedModels, m)
+			res.ObservedModel = strings.Join(observedModels, " -> ")
 		}
 		if ev.Event == "result" && ev.Result != nil {
 			resultCount++

@@ -65,6 +65,32 @@ func TestBuildArgs_DefaultZeroPrintTimeout(t *testing.T) {
 	if !strings.Contains(joined, "--mode auto") || !strings.Contains(joined, "--dangerously-skip-permissions") {
 		t.Fatalf("expected --mode auto and --dangerously-skip-permissions, got: %s", joined)
 	}
+	for _, want := range []string{`--settings {"model":"gemini-4-hydrogen-medium"}`, "--model gemini-4-hydrogen-medium", "--effort medium"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in default BuildArgs, got: %s", want, joined)
+		}
+	}
+}
+
+func TestBuildArgs_OrchestratorNeonOmitsEffortAndSetsSessionSettings(t *testing.T) {
+	t.Parallel()
+	adapter := NewAdapter("agy.EXE", "", false)
+	args := adapter.BuildArgs(protocol.CommandEnvelope{
+		WorkerProvider: protocol.ProviderAntigravity,
+		Profile: protocol.Profile{
+			RequestedModel: "gemini-pro-orchestrator-neon",
+			Effort:         "medium",
+		},
+	})
+	joined := strings.Join(args, " ")
+	if strings.Contains(joined, "--effort") {
+		t.Fatalf("expected no --effort for Orchestrator Neon, got: %s", joined)
+	}
+	for _, want := range []string{`--settings {"model":"gemini-pro-orchestrator-neon"}`, "--model gemini-pro-orchestrator-neon"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in BuildArgs, got: %s", want, joined)
+		}
+	}
 }
 
 func TestAdapter_RunTask_PropagatesRestoreError(t *testing.T) {
@@ -173,5 +199,26 @@ func TestParseStreamJSONL(t *testing.T) {
 				t.Fatalf("TotalTokens = %+v, want %d", res.Usage, tt.wantTokens)
 			}
 		})
+	}
+}
+
+func TestParseStreamJSONL_ObservedModelsAndR04Validation(t *testing.T) {
+	t.Parallel()
+	stdout := `{"event":"init","conversation_id":"conv-1","model":"gemini-4-neon-high"}
+{"event":"step_update","model":"gemini-4-hydrogen-high"}
+{"event":"result","result":{"conversation_id":"conv-1","status":"SUCCESS","response":"OK","num_turns":1}}
+`
+	res, err := ParseStreamJSONL([]byte(stdout), nil, nil, "")
+	if err != nil {
+		t.Fatalf("ParseStreamJSONL() unexpected err = %v", err)
+	}
+	if res.ObservedModel != "gemini-4-neon-high -> gemini-4-hydrogen-high" {
+		t.Fatalf("ObservedModel = %q, want %q", res.ObservedModel, "gemini-4-neon-high -> gemini-4-hydrogen-high")
+	}
+	if bad := findDisallowedModelList("gemini-pro-orchestrator-neon", "medium", strings.Split(res.ObservedModel, " -> ")); bad != "" {
+		t.Fatalf("expected Plan & Execute sequence to be allowed, got disallowed %q", bad)
+	}
+	if bad := findDisallowedModelList("gemini-pro-orchestrator-neon", "medium", []string{"gemini-4-hydrogen-high"}); bad != "gemini-4-hydrogen-high" {
+		t.Fatalf("expected initial Hydrogen fallback to be rejected, got %q", bad)
 	}
 }

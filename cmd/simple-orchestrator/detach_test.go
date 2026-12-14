@@ -84,16 +84,17 @@ func TestDelegateDetach_DispatchRunCollect(t *testing.T) {
 		t.Fatalf("detach exit=%d stderr=%s", code, errOut.String())
 	}
 	var disp struct {
-		OK         bool   `json:"ok"`
-		Status     string `json:"status"`
-		PID        int    `json:"pid"`
-		ResultFile string `json:"result_file"`
-		Collect    string `json:"collect"`
+		OK          bool   `json:"ok"`
+		Status      string `json:"status"`
+		PID         int    `json:"pid"`
+		ResultFile  string `json:"result_file"`
+		SummaryFile string `json:"summary_file"`
+		Collect     string `json:"collect"`
 	}
 	if err := json.Unmarshal(out.Bytes(), &disp); err != nil {
 		t.Fatalf("dispatch output: %v\n%s", err, out.String())
 	}
-	if !disp.OK || disp.Status != "dispatched" || disp.PID != 4242 || !strings.Contains(disp.Collect, "collect --run-key 'detach key'") {
+	if !disp.OK || disp.Status != "dispatched" || disp.PID != 4242 || disp.SummaryFile == "" || !strings.Contains(disp.Collect, "collect --run-key 'detach key'") {
 		t.Fatalf("unexpected dispatch: %+v", disp)
 	}
 	joined := strings.Join(h.childArgs, " ")
@@ -145,12 +146,13 @@ func TestDelegateDetach_DispatchRunCollect(t *testing.T) {
 	var res struct {
 		OK                       bool           `json:"ok"`
 		InferenceCallsDuringWait int            `json:"inference_calls_during_wait"`
+		SummaryFile              string         `json:"summary_file"`
 		Event                    protocol.Event `json:"event"`
 	}
 	if err := json.Unmarshal(cOut.Bytes(), &res); err != nil {
 		t.Fatalf("collect output: %v\n%s", err, cOut.String())
 	}
-	if !res.OK || res.Event.Summary != "MYO_DETACH_OK" || res.InferenceCallsDuringWait != 0 {
+	if !res.OK || res.Event.Summary != "MYO_DETACH_OK" || res.InferenceCallsDuringWait != 0 || res.SummaryFile != disp.SummaryFile {
 		t.Fatalf("unexpected collected result: %+v", res)
 	}
 }
@@ -226,5 +228,45 @@ func TestCollect_DeadProcessWithoutResultAndUnknownKey(t *testing.T) {
 	errOut.Reset()
 	if code := runCLI(context.Background(), collectArgs(stateDir, "k-dead"), &bytes.Buffer{}, &errOut, nil); code != 1 || !strings.Contains(errOut.String(), "sem gravar resultado") {
 		t.Fatalf("dead child: exit=%d err=%s", code, errOut.String())
+	}
+}
+
+func TestCollect_SummaryOnlyAndMarkdownFile(t *testing.T) {
+	h := newDetachHarness(t)
+	stateDir := t.TempDir()
+	largeSummary := "# Relatório\n\n" + strings.Repeat("Linha com \"aspas\" & conteúdo completo.\n", 400)
+	workers := map[protocol.Provider]runtime.WorkerRunner{
+		protocol.ProviderAntigravity: &fakeCLIWorker{summary: largeSummary},
+	}
+
+	var dispOut, dispErr bytes.Buffer
+	if code := runCLI(context.Background(), detachArgs(stateDir, "k-large"), &dispOut, &dispErr, workers); code != 0 {
+		t.Fatalf("detach exit=%d stderr=%s", code, dispErr.String())
+	}
+	var disp struct {
+		SummaryFile string `json:"summary_file"`
+	}
+	if err := json.Unmarshal(dispOut.Bytes(), &disp); err != nil {
+		t.Fatalf("dispatch unmarshal: %v", err)
+	}
+	if code := runCLI(context.Background(), h.childArgs, &bytes.Buffer{}, &bytes.Buffer{}, workers); code != 0 {
+		t.Fatalf("child exit=%d", code)
+	}
+
+	rawMD, err := os.ReadFile(disp.SummaryFile)
+	if err != nil {
+		t.Fatalf("ReadFile(%s) error = %v", disp.SummaryFile, err)
+	}
+	if string(rawMD) != largeSummary {
+		t.Fatalf("summary.md mismatch: got len=%d want len=%d", len(rawMD), len(largeSummary))
+	}
+
+	var sOut, sErr bytes.Buffer
+	args := append(collectArgs(stateDir, "k-large"), "--summary-only")
+	if code := runCLI(context.Background(), args, &sOut, &sErr, nil); code != 0 {
+		t.Fatalf("collect --summary-only exit=%d err=%s", code, sErr.String())
+	}
+	if sOut.String() != largeSummary {
+		t.Fatalf("collect --summary-only mismatch: got len=%d want len=%d", sOut.Len(), len(largeSummary))
 	}
 }

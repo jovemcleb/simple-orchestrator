@@ -204,16 +204,16 @@ func windowTitle(argv []string) string {
 	return "Simple Orchestrator · " + name
 }
 
-// runWT invokes wt.exe outside any restrictive host job object. Inside a job
-// that forbids breakaway (like Antigravity's run_command), wt.exe's MSIX alias
-// exits 0 without opening a tab, so we probe breakaway first and fall back to WMI.
-func runWT(wt string, args []string) error {
+// runWTDirect tries to invoke wt.exe with breakaway from the host job.
+func runWTDirect(wt string, args []string) error {
 	wtCmd := exec.Command(wt, args...)
 	wtCmd.Env = interactiveEnv(os.Environ())
 	wtCmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createBreakawayFromJob}
-	if err := wtCmd.Run(); err == nil {
-		return nil
-	}
+	return wtCmd.Run()
+}
+
+// runWTViaWMI invokes wt.exe outside the caller's job/session restrictions via WMI.
+func runWTViaWMI(wt string, args []string) error {
 	quoted := make([]string, 0, len(args)+1)
 	quoted = append(quoted, "& "+psQuote(wt))
 	for _, a := range args {
@@ -231,9 +231,32 @@ func runWT(wt string, args []string) error {
 	return nil
 }
 
+const (
+	wtDirectProbeTimeout = 15 * time.Second
+	wtPIDTimeout         = 120 * time.Second
+)
+
+func waitForPIDFile(pidFile string, timeout time.Duration) (uint32, bool) {
+	for deadline := time.Now().Add(timeout); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		b, err := os.ReadFile(pidFile)
+		if err != nil {
+			continue
+		}
+		pid, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 32)
+		if err != nil {
+			return 0, false
+		}
+		return uint32(pid), true
+	}
+	return 0, false
+}
+
 // createViaWT starts argv inside Windows Terminal and returns the CLI's PID.
 // The window belongs to the Windows Terminal process, so it outlives the
 // caller's job like the WMI path, and closing the tab ends the CLI.
+// Inside restrictive host jobs (Antigravity, Codex), wt.exe's MSIX alias may
+// exit 0 without opening a tab, so if no PID appears within 15s it falls back
+// to WMI before waiting up to wtPIDTimeout.
 func createViaWT(wt, dir string, argv []string) (uint32, string, error) {
 	if !filepath.IsAbs(argv[0]) {
 		if p, err := exec.LookPath(argv[0]); err == nil {
@@ -245,21 +268,20 @@ func createViaWT(wt, dir string, argv []string) (uint32, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	if err := runWT(wt, wtArgs(dir, windowTitle(argv), script)); err != nil {
+	args := wtArgs(dir, windowTitle(argv), script)
+	defer os.Remove(pidFile)
+
+	if err := runWTDirect(wt, args); err == nil {
+		if pid, ok := waitForPIDFile(pidFile, wtDirectProbeTimeout); ok {
+			return pid, script, nil
+		}
+	}
+	if err := runWTViaWMI(wt, args); err != nil {
 		_ = os.Remove(script)
 		return 0, "", err
 	}
-	defer os.Remove(pidFile)
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-		b, err := os.ReadFile(pidFile)
-		if err != nil {
-			continue
-		}
-		pid, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 32)
-		if err != nil {
-			break
-		}
-		return uint32(pid), script, nil
+	if pid, ok := waitForPIDFile(pidFile, wtPIDTimeout); ok {
+		return pid, script, nil
 	}
 	// The script is left in place: a late wrapper may still need it.
 	return 0, "", errWTStarted
@@ -267,7 +289,7 @@ func createViaWT(wt, dir string, argv []string) (uint32, string, error) {
 
 // errWTStarted means wt accepted the window but the CLI PID never showed up;
 // the caller must not open a second window, or the task could run twice.
-var errWTStarted = errors.New("o Windows Terminal abriu a janela, mas a ponte não conseguiu acompanhar a CLI (PID não informado em 20s); feche essa janela e delegue de novo, ou use SIMPLE_ORCHESTRATOR_CONSOLE=classic")
+var errWTStarted = errors.New("o Windows Terminal abriu a janela, mas a ponte não conseguiu acompanhar a CLI (PID não informado em 120s); feche essa janela e delegue de novo, ou use SIMPLE_ORCHESTRATOR_CONSOLE=classic")
 
 // createViaWMI asks the WMI service to start the PowerShell wrapper outside the
 // caller's job.

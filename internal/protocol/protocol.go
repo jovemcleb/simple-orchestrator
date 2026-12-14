@@ -22,11 +22,58 @@ const (
 	ProviderClaude      Provider = "claude"
 	ProviderCopilot     Provider = "copilot"
 
-	DefaultAntigravityModel  = "gemini-3.8-flash-high"
-	DefaultAntigravityEffort = "high"
+	DefaultAntigravityModel  = "gemini-4-hydrogen-medium"
+	DefaultAntigravityEffort = "medium"
 	DefaultCodexModel        = "gpt-6.1-sol"
 	DefaultCodexEffort       = "low"
+	DefaultClaudeModel       = "sonnet"
+	DefaultClaudeEffort      = "medium"
 )
+
+func isEffortKeyword(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "low", "medium", "high", "xhigh", "max", "ultra", "persistent":
+		return true
+	default:
+		return false
+	}
+}
+
+func antigravitySupportsEffort(model string) bool {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	if lower == "" || lower == "default" {
+		return true
+	}
+	if strings.Contains(lower, "orchestrator") || strings.HasPrefix(lower, "gpt-oss-") {
+		return false
+	}
+	return true
+}
+
+func antigravityModelEffortSuffix(model string) (base string, suffix string) {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	for _, s := range []string{"xhigh", "medium", "high", "low", "max"} {
+		dash := "-" + s
+		if strings.HasSuffix(lower, dash) {
+			return model[:len(model)-len(dash)], s
+		}
+	}
+	return model, ""
+}
+
+func antigravityTieredFamily(base string) bool {
+	switch strings.ToLower(strings.TrimSpace(base)) {
+	case "gemini-3.8-flash",
+		"gemini-4-neon",
+		"gemini-4-argon",
+		"gemini-4-hydrogen",
+		"claude-opus-5-5",
+		"claude-sonnet-5-5":
+		return true
+	default:
+		return false
+	}
+}
 
 func ResolveModelAndEffort(provider Provider, requestedModel, effort string) (string, string) {
 	m := strings.TrimSpace(requestedModel)
@@ -34,26 +81,73 @@ func ResolveModelAndEffort(provider Provider, requestedModel, effort string) (st
 
 	lower := strings.ToLower(m)
 	// Parse optional "(low|medium|high|xhigh|max)" suffix if passed in model string, e.g. "sol 6.1(low)" or "gemini 3.8(high)"
+	// Ignore non-effort parentheticals such as "Orchestrator (Neon)".
 	if idx := strings.Index(lower, "("); idx > 0 && strings.HasSuffix(lower, ")") {
 		parsedEffort := strings.TrimSpace(lower[idx+1 : len(lower)-1])
-		if eff == "" && parsedEffort != "" {
-			eff = parsedEffort
+		if isEffortKeyword(parsedEffort) {
+			if eff == "" {
+				eff = parsedEffort
+			}
+			m = strings.TrimSpace(m[:idx])
+			lower = strings.ToLower(m)
 		}
-		m = strings.TrimSpace(m[:idx])
-		lower = strings.ToLower(m)
 	}
 
 	switch provider {
 	case ProviderAntigravity:
+		eff = strings.ToLower(eff)
 		switch lower {
-		case "", "default", "gemini 3.8", "gemini-3.8", "gemini 3.8 flash", "gemini-3.8-flash":
+		case "", "default":
+			if eff == "" {
+				eff = DefaultAntigravityEffort
+			}
+			m = fmt.Sprintf("gemini-4-hydrogen-%s", eff)
+			return m, eff
+		case "gemini 3.8", "gemini-3.8", "gemini 3.8 flash", "gemini-3.8-flash":
+			// Pedido explicito: mantido; se o plano nao oferecer o modelo, a CLI recusa (R04).
 			if eff == "" {
 				eff = DefaultAntigravityEffort
 			}
 			m = fmt.Sprintf("gemini-3.8-flash-%s", eff)
+			return m, eff
+		case "orchestrator (neon)", "orchestrator neon", "orchestrator-neon":
+			return "gemini-pro-orchestrator-neon", ""
+		case "orchestrator (argon)", "orchestrator argon", "orchestrator-argon":
+			return "gemini-pro-orchestrator-g1-pro", ""
+		case "gemini 4 neon", "gemini-4-neon":
+			m = "gemini-4-neon"
+		case "gemini 4 argon", "gemini-4-argon":
+			m = "gemini-4-argon"
+		case "gemini 4 hydrogen", "gemini-4-hydrogen":
+			m = "gemini-4-hydrogen"
+		case "claude opus 5.5", "claude-opus-5-5":
+			m = "claude-opus-5-5"
+		case "claude sonnet 5.5", "claude-sonnet-5-5":
+			m = "claude-sonnet-5-5"
+		case "gpt-oss 120b", "gpt-oss-120b":
+			return "gpt-oss-120b-medium", ""
+		}
+
+		if !antigravitySupportsEffort(m) {
+			return m, ""
+		}
+		if base, suffix := antigravityModelEffortSuffix(m); suffix != "" {
+			if eff == "" {
+				eff = suffix
+			} else if eff != suffix {
+				if antigravityTieredFamily(base) {
+					m = fmt.Sprintf("%s-%s", strings.ToLower(base), eff)
+				} else {
+					eff = suffix
+				}
+			}
+			return m, eff
 		}
 		if eff == "" {
 			eff = DefaultAntigravityEffort
+		}
+		if antigravityTieredFamily(m) {
+			m = fmt.Sprintf("%s-%s", strings.ToLower(m), eff)
 		}
 	case ProviderCodex:
 		switch lower {
@@ -62,9 +156,30 @@ func ResolveModelAndEffort(provider Provider, requestedModel, effort string) (st
 			if eff == "" {
 				eff = DefaultCodexEffort
 			}
+		case "astra 6.3", "astra-6.3", "gpt-6.3-astra":
+			m = "gpt-6.3-astra"
+		case "sol 6.2", "sol-6.2", "gpt-6.2-sol":
+			m = "gpt-6.2-sol"
+		case "astra 6.2", "astra-6.2", "gpt-6.2-astra":
+			m = "gpt-6.2-astra"
+		case "terra 6.1", "terra-6.1", "gpt-6.1-terra":
+			m = "gpt-6.1-terra"
 		}
 		if eff == "" {
 			eff = DefaultCodexEffort
+		}
+	case ProviderClaude:
+		eff = strings.ToLower(eff)
+		switch lower {
+		case "", "default", "sonnet", "claude sonnet", "claude-sonnet":
+			m = DefaultClaudeModel
+		case "opus", "claude opus", "claude-opus":
+			m = "opus"
+		case "fable", "claude fable", "claude-fable":
+			m = "fable"
+		}
+		if eff == "" {
+			eff = DefaultClaudeEffort
 		}
 	default:
 		if m == "" {

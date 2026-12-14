@@ -1,11 +1,15 @@
 package antigravity
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,44 +19,19 @@ import (
 	"github.com/jovemcleb/simple-orchestrator/internal/runtime"
 )
 
-// agyTurnProbePy reports the state of the conversation that carries the nonce.
-// conversation_summaries.db gives the run status (RUNNING/IDLE, not_fully_idle);
-// the transcript gives the steps recorded after the delegated prompt.
-const agyTurnProbePy = `
-import sqlite3, os, glob, json, sys
+// querySummaryDBPy reads only the single row from conversation_summaries.db.
+// Transcript parsing runs in pure Go to avoid spawning Python on every poll tick.
+const querySummaryDBPy = `
+import sqlite3, json, sys
 req = json.loads(sys.stdin.read())
-nonce, since, cid = req["nonce"], req["since"], req.get("conversation_id", "")
-base = req.get("base") or os.path.expanduser("~/.gemini/antigravity-cli")
-def transcript(c):
-    return os.path.join(base, "brain", c, ".system_generated", "logs", "transcript.jsonl")
-if not cid:
-    for p in glob.glob(os.path.join(base, "brain", "*", ".system_generated", "logs", "transcript.jsonl")):
-        try:
-            if os.path.getmtime(p) < since: continue
-            with open(p, encoding="utf-8", errors="ignore") as f:
-                if nonce in f.read(): cid = p.split(os.sep)[-4]; break
-        except OSError:
-            pass
-out = {"conversation_id": cid, "found_input": False, "steps": [], "status": "", "not_fully_idle": True, "killed": False}
-if cid and os.path.exists(transcript(cid)):
-    seen = False
-    with open(transcript(cid), encoding="utf-8", errors="ignore") as f:
-        for line in f:
-            try: s = json.loads(line)
-            except Exception: continue
-            if not seen:
-                if s.get("type") == "USER_INPUT" and nonce in (s.get("content") or ""): seen = True
-                continue
-            out["steps"].append({k: s.get(k) for k in ("type", "status", "content", "input_tokens", "output_tokens", "cache_read_tokens")} | {"tool_calls": len(s.get("tool_calls") or [])})
-    out["found_input"] = seen
-    db = os.path.join(base, "conversation_summaries.db")
-    if os.path.exists(db):
-        try:
-            c = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2)
-            r = c.execute("SELECT status, not_fully_idle, killed FROM conversation_summaries WHERE conversation_id = ?", (cid,)).fetchone()
-            if r: out["status"], out["not_fully_idle"], out["killed"] = r[0], bool(r[1]), bool(r[2])
-        except Exception:
-            pass
+out = {"status": "", "not_fully_idle": True, "killed": False}
+try:
+    c = sqlite3.connect(f"file:{req['db']}?mode=ro", uri=True, timeout=2)
+    r = c.execute("SELECT status, not_fully_idle, killed FROM conversation_summaries WHERE conversation_id = ?", (req["cid"],)).fetchone()
+    if r:
+        out["status"], out["not_fully_idle"], out["killed"] = r[0], bool(r[1]), bool(r[2])
+except Exception:
+    pass
 print(json.dumps(out))
 `
 
@@ -60,6 +39,7 @@ type agyStep struct {
 	Type            string `json:"type"`
 	Status          string `json:"status"`
 	Content         string `json:"content"`
+	Model           string `json:"model"`
 	InputTokens     int    `json:"input_tokens"`
 	OutputTokens    int    `json:"output_tokens"`
 	CacheReadTokens int    `json:"cache_read_tokens"`
@@ -78,17 +58,203 @@ type agyTurnState struct {
 // TurnProbe returns the current state of the delegated turn; tests replace it.
 type TurnProbe func(ctx context.Context, nonce string, since time.Time, conversationID string) (agyTurnState, error)
 
-func pythonTurnProbe(ctx context.Context, nonce string, since time.Time, conversationID string) (agyTurnState, error) {
-	in, _ := json.Marshal(map[string]any{"nonce": nonce, "since": float64(since.Unix()) - 2, "conversation_id": conversationID})
-	c := exec.CommandContext(ctx, "python", "-c", agyTurnProbePy)
+func defaultAGYBaseDir() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gemini", "antigravity-cli")
+}
+
+func transcriptPath(base, cid, name string) string {
+	return filepath.Join(base, "brain", cid, ".system_generated", "logs", name)
+}
+
+func findConversationIDGo(base, nonce string, since time.Time) string {
+	if nonce == "" {
+		return ""
+	}
+	cutoff := since.Add(-2 * time.Second)
+	for _, name := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
+		matches, _ := filepath.Glob(filepath.Join(base, "brain", "*", ".system_generated", "logs", name))
+		for _, p := range matches {
+			st, err := os.Stat(p)
+			if err != nil || (!since.IsZero() && st.ModTime().Before(cutoff)) {
+				continue
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			if bytes.Contains(b, []byte(nonce)) {
+				// .../<base>/brain/<cid>/.system_generated/logs/<name>
+				return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(p))))
+			}
+		}
+	}
+	return ""
+}
+
+func readTranscriptStepsGo(base, cid, nonce string) (bool, []agyStep) {
+	if cid == "" {
+		return false, nil
+	}
+	tpath := transcriptPath(base, cid, "transcript_full.jsonl")
+	if _, err := os.Stat(tpath); err != nil {
+		tpath = transcriptPath(base, cid, "transcript.jsonl")
+	}
+	f, err := os.Open(tpath)
+	if err != nil {
+		return false, nil
+	}
+	defer f.Close()
+
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 64*1024*1024)
+	seen := false
+	var steps []agyStep
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var raw struct {
+			Type            string            `json:"type"`
+			Status          string            `json:"status"`
+			Content         string            `json:"content"`
+			Model           string            `json:"model"`
+			InputTokens     int               `json:"input_tokens"`
+			OutputTokens    int               `json:"output_tokens"`
+			CacheReadTokens int               `json:"cache_read_tokens"`
+			ToolCalls       []json.RawMessage `json:"tool_calls"`
+		}
+		if json.Unmarshal(line, &raw) != nil {
+			continue
+		}
+		if !seen {
+			if raw.Type == "USER_INPUT" && strings.Contains(raw.Content, nonce) {
+				seen = true
+			}
+			continue
+		}
+		steps = append(steps, agyStep{
+			Type:            raw.Type,
+			Status:          raw.Status,
+			Content:         raw.Content,
+			Model:           raw.Model,
+			InputTokens:     raw.InputTokens,
+			OutputTokens:    raw.OutputTokens,
+			CacheReadTokens: raw.CacheReadTokens,
+			ToolCalls:       len(raw.ToolCalls),
+		})
+	}
+	return seen, steps
+}
+
+func hasCandidateFinalOrError(steps []agyStep) bool {
+	if len(steps) == 0 {
+		return false
+	}
+	if steps[len(steps)-1].Status == "ERROR" {
+		return true
+	}
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
+		if s.Type == "PLANNER_RESPONSE" && s.ToolCalls == 0 && s.Status == "DONE" && strings.TrimSpace(s.Content) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func querySummaryStatusPy(ctx context.Context, dbPath, cid string) (status string, notFullyIdle, killed bool) {
+	if cid == "" || dbPath == "" {
+		return "", true, false
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		return "", true, false
+	}
+	in, _ := json.Marshal(map[string]string{"db": dbPath, "cid": cid})
+	c := exec.CommandContext(ctx, "python", "-c", querySummaryDBPy)
 	c.Stdin = strings.NewReader(string(in))
 	c.Env = append(c.Environ(), "PYTHONIOENCODING=utf-8")
 	out, err := c.Output()
 	if err != nil {
-		return agyTurnState{}, err
+		return "", true, false
 	}
-	var st agyTurnState
-	return st, json.Unmarshal(out, &st)
+	var res struct {
+		Status       string `json:"status"`
+		NotFullyIdle bool   `json:"not_fully_idle"`
+		Killed       bool   `json:"killed"`
+	}
+	if json.Unmarshal(out, &res) != nil {
+		return "", true, false
+	}
+	return res.Status, res.NotFullyIdle, res.Killed
+}
+
+func newDefaultTurnProbe() TurnProbe {
+	var (
+		lastSQLAt   time.Time
+		lastSQLCID  string
+		lastStatus  string
+		lastNotIdle = true
+		lastKilled  bool
+	)
+	return func(ctx context.Context, nonce string, since time.Time, conversationID string) (agyTurnState, error) {
+		base := defaultAGYBaseDir()
+		cid := conversationID
+		if cid == "" {
+			cid = findConversationIDGo(base, nonce, since)
+		}
+		out := agyTurnState{
+			ConversationID: cid,
+			NotFullyIdle:   true,
+		}
+		if cid == "" {
+			return out, nil
+		}
+		found, steps := readTranscriptStepsGo(base, cid, nonce)
+		out.FoundInput = found
+		out.Steps = steps
+		if !found {
+			return out, nil
+		}
+		needSQL := hasCandidateFinalOrError(steps) || cid != lastSQLCID || time.Since(lastSQLAt) >= 5*time.Second
+		if needSQL {
+			dbPath := filepath.Join(base, "conversation_summaries.db")
+			lastStatus, lastNotIdle, lastKilled = querySummaryStatusPy(ctx, dbPath, cid)
+			lastSQLAt = time.Now()
+			lastSQLCID = cid
+		}
+		out.Status = lastStatus
+		out.NotFullyIdle = lastNotIdle
+		out.Killed = lastKilled
+		return out, nil
+	}
+}
+
+func pythonTurnProbeWithBase(ctx context.Context, base, nonce string, since time.Time, conversationID string) (agyTurnState, error) {
+	if base == "" {
+		base = defaultAGYBaseDir()
+	}
+	cid := conversationID
+	if cid == "" {
+		cid = findConversationIDGo(base, nonce, since)
+	}
+	out := agyTurnState{
+		ConversationID: cid,
+		NotFullyIdle:   true,
+	}
+	if cid == "" {
+		return out, nil
+	}
+	found, steps := readTranscriptStepsGo(base, cid, nonce)
+	out.FoundInput = found
+	out.Steps = steps
+	if !found {
+		return out, nil
+	}
+	dbPath := filepath.Join(base, "conversation_summaries.db")
+	out.Status, out.NotFullyIdle, out.Killed = querySummaryStatusPy(ctx, dbPath, cid)
+	return out, nil
 }
 
 // noFinalAnswer is reported when the conversation looks idle but holds no final
@@ -144,8 +310,106 @@ func failNative(live *monitor.Log, sid, msg string) (runtime.WorkerResult, error
 	return runtime.WorkerResult{WorkerSessionID: sid, ObservedModel: "unknown", Status: protocol.StatusFailed, Summary: msg}, errors.New(msg)
 }
 
+func appendUniqueModel(models []string, candidate string) []string {
+	m := strings.TrimSpace(candidate)
+	if m == "" || m == "unknown" {
+		return models
+	}
+	for _, existing := range models {
+		if strings.EqualFold(existing, m) {
+			return models
+		}
+	}
+	return append(models, m)
+}
+
+func observedModelsFromSteps(steps []agyStep) (firstModel string, allModels []string) {
+	for _, s := range steps {
+		m := strings.TrimSpace(s.Model)
+		if m == "" {
+			continue
+		}
+		if firstModel == "" {
+			firstModel = m
+		}
+		allModels = appendUniqueModel(allModels, m)
+	}
+	return firstModel, allModels
+}
+
+func formatObservedModels(models []string) string {
+	if len(models) == 0 {
+		return "unknown"
+	}
+	return strings.Join(models, " -> ")
+}
+
+func isAntigravityExecutorModel(lowerObs string) bool {
+	return strings.HasPrefix(lowerObs, "gemini-4-hydrogen") ||
+		strings.HasPrefix(lowerObs, "claude-sonnet") ||
+		strings.HasPrefix(lowerObs, "gemini-flash-worker") ||
+		strings.HasPrefix(lowerObs, "gemini-3.8-flash")
+}
+
+func agyModelAllowed(requestedModel, requestedEffort string, stepIndex int, stepModel string, priorModels []string) bool {
+	_ = stepIndex
+	reqModel, _ := protocol.ResolveModelAndEffort(protocol.ProviderAntigravity, requestedModel, requestedEffort)
+	if reqModel == "" || reqModel == "default" || strings.TrimSpace(stepModel) == "" {
+		return true
+	}
+	lowerReq := strings.ToLower(strings.TrimSpace(reqModel))
+	lowerObs := strings.ToLower(strings.TrimSpace(stepModel))
+	if lowerReq == lowerObs || strings.HasPrefix(lowerObs, lowerReq+"-") {
+		return true
+	}
+	switch {
+	case strings.Contains(lowerReq, "orchestrator-neon"):
+		if len(priorModels) == 0 {
+			return strings.HasPrefix(lowerObs, "gemini-4-neon")
+		}
+		if strings.HasPrefix(strings.ToLower(priorModels[0]), "gemini-4-neon") {
+			return strings.HasPrefix(lowerObs, "gemini-4-neon") || isAntigravityExecutorModel(lowerObs)
+		}
+		return false
+	case strings.Contains(lowerReq, "orchestrator-g1-pro"), strings.Contains(lowerReq, "orchestrator-argon"):
+		if len(priorModels) == 0 {
+			return strings.HasPrefix(lowerObs, "gemini-4-argon")
+		}
+		if strings.HasPrefix(strings.ToLower(priorModels[0]), "gemini-4-argon") {
+			return strings.HasPrefix(lowerObs, "gemini-4-argon") || isAntigravityExecutorModel(lowerObs)
+		}
+		return false
+	}
+	return false
+}
+
+func findDisallowedModelList(requestedModel, requestedEffort string, models []string) string {
+	var prior []string
+	for i, m := range models {
+		m = strings.TrimSpace(m)
+		if m == "" || m == "unknown" {
+			continue
+		}
+		if !agyModelAllowed(requestedModel, requestedEffort, i, m, prior) {
+			return m
+		}
+		prior = append(prior, m)
+	}
+	return ""
+}
+
+func findDisallowedModel(requestedModel, requestedEffort string, steps []agyStep) string {
+	models := make([]string, 0, len(steps))
+	for _, s := range steps {
+		if m := strings.TrimSpace(s.Model); m != "" {
+			models = append(models, m)
+		}
+	}
+	return findDisallowedModelList(requestedModel, requestedEffort, models)
+}
+
 // buildInteractiveArgs mirrors BuildArgs for `agy -i`: same mode, permissions,
-// conversation, project, model and effort, without the stream-json print flags.
+// conversation, project, per-session settings, model and effort, without the stream-json print flags.
 func (a *Adapter) buildInteractiveArgs(cmd protocol.CommandEnvelope, prompt string) []string {
 	model, effort := protocol.ResolveModelAndEffort(protocol.ProviderAntigravity, cmd.Profile.RequestedModel, cmd.Profile.Effort)
 	args := []string{"--mode", "auto", "--dangerously-skip-permissions"}
@@ -156,7 +420,7 @@ func (a *Adapter) buildInteractiveArgs(cmd protocol.CommandEnvelope, prompt stri
 		args = append(args, "--project", p)
 	}
 	if model != "" && model != "default" {
-		args = append(args, "--model", model)
+		args = append(args, "--settings", fmt.Sprintf("{\"model\":%q}", model), "--model", model)
 	}
 	if effort != "" {
 		args = append(args, "--effort", effort)
@@ -195,7 +459,7 @@ func (a *Adapter) runNative(ctx context.Context, cmd protocol.CommandEnvelope, c
 
 	probe := a.Probe
 	if probe == nil {
-		probe = pythonTurnProbe
+		probe = newDefaultTurnProbe()
 	}
 	poll := a.PollInterval
 	if poll <= 0 {
@@ -205,6 +469,7 @@ func (a *Adapter) runNative(ctx context.Context, cmd protocol.CommandEnvelope, c
 	synced := false
 	var final *agyStep
 	var st agyTurnState
+	var mismatchedModel string
 	grace := a.NoFinalGrace
 	if grace <= 0 {
 		grace = 30 * time.Second
@@ -225,6 +490,10 @@ func (a *Adapter) runNative(ctx context.Context, cmd protocol.CommandEnvelope, c
 			synced = true
 			live.Line("Sessão iniciada: " + sid)
 			syncIDE(sid, true)
+		}
+		if badModel := findDisallowedModel(cmd.Profile.RequestedModel, cmd.Profile.Effort, s.Steps); badModel != "" {
+			mismatchedModel = badModel
+			return true, fmt.Sprintf("o Antigravity iniciou com o modelo %q, diferente do solicitado (%s); janela encerrada para evitar substituição silenciosa (R04)", badModel, cmd.Profile.RequestedModel)
 		}
 		done, f, failure := turnOutcome(s)
 		final = f
@@ -261,7 +530,13 @@ wait:
 		}
 	}
 
-	res := runtime.WorkerResult{WorkerSessionID: sid, ObservedModel: "unknown"}
+	if mismatchedModel != "" {
+		kill()
+		live.Line("Janela do Antigravity encerrada: o modelo pedido não foi usado.")
+	}
+
+	_, allModels := observedModelsFromSteps(st.Steps)
+	res := runtime.WorkerResult{WorkerSessionID: sid, ObservedModel: formatObservedModels(allModels)}
 	if isNewChat {
 		u := &protocol.Usage{}
 		for _, s := range st.Steps {
@@ -276,7 +551,11 @@ wait:
 		if failure == "" {
 			failure = "o turno terminou sem resposta final do modelo"
 		}
-		res.Status, res.Summary = protocol.StatusFailed, "o Antigravity não concluiu o turno: "+failure
+		if mismatchedModel != "" {
+			res.Status, res.Summary = protocol.StatusFailed, failure
+		} else {
+			res.Status, res.Summary = protocol.StatusFailed, "o Antigravity não concluiu o turno: "+failure
+		}
 		live.Line("FALHA: " + res.Summary)
 		return res, errors.New(res.Summary)
 	}
