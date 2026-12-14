@@ -138,6 +138,7 @@ Em todos os modos, o log legível fica em `%LOCALAPPDATA%\SimpleOrchestrator\liv
 | `status --run-id <id> [--recover]` | Mostra o estado salvo de uma execução e recupera após interrupção. Se você só tem o `--run-key`, o `run_id` correspondente está em `%LOCALAPPDATA%\SimpleOrchestrator\run_keys.json`. |
 | `ack --run-id <id> --task-id <t> --attempt-id <a>` | Confirma que a maestra processou o resultado (ou use `--auto-ack` no `delegate`). |
 | `finish --run-id <id>` | Encerra a execução depois que todas as entregas foram confirmadas. |
+| `update [--check]` | Verifica ou instala a última release do GitHub (`--check` só consulta). Em builds de release, o CLI também verifica em cache a cada 24 h e avisa no `stderr` quando há versão nova (desative com `SIMPLE_ORCHESTRATOR_NO_UPDATE_CHECK=1`). |
 | `version` | Mostra a versão. |
 
 Principais opções do `delegate` (veja todas com `simple-orchestrator delegate -h`):

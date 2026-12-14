@@ -46,8 +46,11 @@ func runCLI(ctx context.Context, args []string, stdout, stderr io.Writer, custom
 		return runFinish(rest, stdout, stderr)
 	case "collect":
 		return runCollect(rest, stdout, stderr)
+	case "update":
+		return runUpdate(ctx, rest, stdout, stderr)
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, "simple-orchestrator "+version)
+		maybePrintUpdateNotice(ctx, "", stderr)
 		return 0
 	default:
 		fmt.Fprintf(stderr, "unknown subcommand %q\n", sub)
@@ -66,6 +69,7 @@ Subcommands:
   status     Inspect or recover a persisted run snapshot
   ack        Acknowledge receipt/processing of a worker event
   finish     Complete and close a run after all deliveries are acknowledged
+  update     Check for or install the latest release (--check to only check)
   version    Print the version`)
 }
 
@@ -281,6 +285,9 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		"event":                       ev,
 	}
 	_ = writeJSON(stdout, out)
+	if *resultFile == "" {
+		maybePrintUpdateNotice(ctx, *stateDir, stderr)
+	}
 	if ev.Status != protocol.StatusSucceeded {
 		return 1
 	}
