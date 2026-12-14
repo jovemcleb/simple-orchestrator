@@ -187,6 +187,9 @@ func FormatLine(raw []byte) string {
 		return truncate(string(raw))
 	}
 	if t := str(m, "type"); t != "" {
+		if isClaudeEvent(t, m) {
+			return formatClaude(t, m)
+		}
 		if _, ok := m["data"]; ok || t == "result" {
 			return formatCopilot(t, m)
 		}
@@ -250,6 +253,67 @@ func formatCodex(t string, m map[string]any) string {
 		if state == "completed" && it != "" {
 			return "Item concluído: " + it
 		}
+		return ""
+	}
+}
+
+func isClaudeEvent(t string, m map[string]any) bool {
+	switch t {
+	case "system", "assistant", "rate_limit_event":
+		return true
+	case "result":
+		_, hasSub := m["subtype"]
+		_, hasIsErr := m["is_error"]
+		_, hasTerm := m["terminal_reason"]
+		return hasSub || hasIsErr || hasTerm
+	default:
+		return false
+	}
+}
+
+func formatClaude(t string, m map[string]any) string {
+	switch t {
+	case "system":
+		if str(m, "subtype") == "init" {
+			return fmt.Sprintf("Sessão iniciada: %s (modelo %s)", str(m, "session_id"), str(m, "model"))
+		}
+		return ""
+	case "assistant":
+		if str(m, "error") != "" || m["is_api_error_message"] == true {
+			return "FALHA: " + truncate(str(m, "error"))
+		}
+		msg, _ := m["message"].(map[string]any)
+		if msg == nil {
+			return ""
+		}
+		if content, ok := msg["content"].([]any); ok {
+			for _, raw := range content {
+				block, _ := raw.(map[string]any)
+				if block == nil {
+					continue
+				}
+				switch str(block, "type") {
+				case "text":
+					if s := str(block, "text"); strings.TrimSpace(s) != "" {
+						return "Agente: " + truncate(s)
+					}
+				case "tool_use":
+					if name := str(block, "name"); name != "" {
+						return "Ferramenta: " + name
+					}
+				}
+			}
+		}
+		return ""
+	case "result":
+		if m["is_error"] == true || (str(m, "terminal_reason") != "" && str(m, "terminal_reason") != "completed") {
+			return "FALHA: " + truncate(str(m, "result"))
+		}
+		if s := str(m, "result"); strings.TrimSpace(s) != "" {
+			return "Resultado: " + truncate(s)
+		}
+		return "Resultado recebido"
+	default:
 		return ""
 	}
 }

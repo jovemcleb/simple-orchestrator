@@ -28,6 +28,22 @@ func TestFormatLine_Codex(t *testing.T) {
 	}
 }
 
+func TestFormatLine_Claude(t *testing.T) {
+	cases := map[string]string{
+		`{"type":"system","subtype":"init","session_id":"c1","model":"claude-sonnet-5-5"}`:                   "Sessão iniciada: c1 (modelo claude-sonnet-5-5)",
+		`{"type":"system","subtype":"hook_started"}`:                                                         "",
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"MYO_OK"}]}}`:                       "Agente: MYO_OK",
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}`:                     "Ferramenta: Read",
+		`{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","result":"OK"}`: "Resultado: OK",
+		`{"type":"result","subtype":"success","is_error":true,"terminal_reason":"api_error","result":"bad"}`: "FALHA: bad",
+	}
+	for in, want := range cases {
+		if got := FormatLine([]byte(in)); got != want {
+			t.Errorf("FormatLine(%s) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestFormatLine_AGYAndFallback(t *testing.T) {
 	if got := FormatLine([]byte(`{"event":"init","conversation_id":"c1"}`)); got != "Sessão iniciada: c1" {
 		t.Errorf("init: %q", got)

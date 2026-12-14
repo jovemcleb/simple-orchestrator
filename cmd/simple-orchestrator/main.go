@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/jovemcleb/simple-orchestrator/internal/monitor"
 	"github.com/jovemcleb/simple-orchestrator/internal/protocol"
 	"github.com/jovemcleb/simple-orchestrator/internal/providers/antigravity"
+	"github.com/jovemcleb/simple-orchestrator/internal/providers/claude"
 	"github.com/jovemcleb/simple-orchestrator/internal/providers/codex"
 	"github.com/jovemcleb/simple-orchestrator/internal/providers/copilot"
 	"github.com/jovemcleb/simple-orchestrator/internal/runtime"
@@ -75,6 +77,7 @@ var (
 	terminalOpener      monitor.Opener = monitor.OpenTerminal
 	noWatch             bool
 	nativeWatch         bool
+	claudeCLI           string
 	copilotCLI          string
 	experimentalCopilot bool
 )
@@ -96,6 +99,8 @@ func buildEngine(stateDir, agyCLI, codexCLI, mcpConfig string, skipMCP bool, cus
 	cx.NativeWatch = native
 	ag := antigravity.NewAdapter(agyCLI, mcpConfig, skipMCP)
 	ag.NativeWatch = native
+	cl := claude.NewAdapter(claudeCLI)
+	cl.NativeWatch = native
 	cp := copilot.NewAdapter(copilotCLI)
 	cp.NativeWatch = native
 	var copilotWorker runtime.WorkerRunner = cp
@@ -105,6 +110,7 @@ func buildEngine(stateDir, agyCLI, codexCLI, mcpConfig string, skipMCP bool, cus
 	workers := map[protocol.Provider]runtime.WorkerRunner{
 		protocol.ProviderAntigravity: ag,
 		protocol.ProviderCodex:       cx,
+		protocol.ProviderClaude:      cl,
 		protocol.ProviderCopilot:     copilotWorker,
 	}
 	for k, v := range customWorkers {
@@ -120,6 +126,7 @@ func buildEngine(stateDir, agyCLI, codexCLI, mcpConfig string, skipMCP bool, cus
 	if native {
 		mon.SetNative(string(protocol.ProviderCodex))
 		mon.SetNative(string(protocol.ProviderAntigravity))
+		mon.SetNative(string(protocol.ProviderClaude))
 		mon.SetNative(string(protocol.ProviderCopilot))
 	}
 	eng.SetMonitor(mon)
@@ -157,6 +164,7 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 	mcpConfig := fs.String("mcp-config", "", "Optional path to global mcp_config.json")
 	agyCLI := fs.String("agy-cli", "", "Optional path to agy executable")
 	codexCLI := fs.String("codex-cli", "", "Optional path to codex executable")
+	fs.StringVar(&claudeCLI, "claude-cli", "", "Optional path to claude executable")
 	fs.StringVar(&copilotCLI, "copilot-cli", "", "Experimental: optional path to the copilot executable (default: copilot on PATH)")
 	fs.BoolVar(&experimentalCopilot, "experimental-copilot", false, "Experimental: enable the GitHub Copilot CLI worker (requires explicit --model and --effort)")
 	autoAck := fs.Bool("auto-ack", false, "Automatically mark delivery acknowledged upon synchronous stdout return")
@@ -182,6 +190,13 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		}()
 	}
 
+	ws := strings.TrimSpace(*workspace)
+	if ws != "" {
+		if abs, err := filepath.Abs(ws); err == nil {
+			ws = abs
+		}
+	}
+
 	cmd := protocol.CommandEnvelope{
 		Action:           protocol.ActionDelegate,
 		RunKey:           strings.TrimSpace(*runKey),
@@ -195,7 +210,7 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		WorkerProject:    strings.TrimSpace(*workerProject),
 		WorkerChat:       strings.TrimSpace(*workerChat),
 		WorkerChatTitle:  strings.TrimSpace(*workerChatTitle),
-		Workspace:        strings.TrimSpace(*workspace),
+		Workspace:        ws,
 		Profile: protocol.Profile{
 			Provider:       protocol.Provider(strings.TrimSpace(*workerProvider)),
 			Role:           protocol.RoleWorker,
@@ -233,7 +248,7 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		return spawnDetached(args, st.BaseDir(), key, collectCommand(cmd.RunKey, cmd.RunID, cmd.TaskID, cmd.AttemptID, *stateDir), stdout, stderr)
 	}
 
-	eng, _, err := buildEngine(*stateDir, *agyCLI, *codexCLI, *mcpConfig, *skipMCP, customWorkers)
+	eng, st, err := buildEngine(*stateDir, *agyCLI, *codexCLI, *mcpConfig, *skipMCP, customWorkers)
 	if err != nil {
 		writeErrorJSON(stderr, err)
 		return 1
@@ -248,10 +263,21 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		_ = eng.Ack(ev.RunID, ev.TaskID, ev.AttemptID)
 	}
 
+	var summaryPath string
+	if *resultFile != "" {
+		summaryPath = summaryFilePath(*resultFile)
+	} else {
+		key := detachedKey(cmd.RunKey, ev.RunID, ev.TaskID, ev.AttemptID)
+		resPath, _ := detachedPaths(st.BaseDir(), key)
+		summaryPath = summaryFilePath(resPath)
+		_ = writeSummaryFile(summaryPath, ev.Summary, "")
+	}
+
 	out := map[string]any{
 		"ok":                          ev.Status == protocol.StatusSucceeded,
 		"duplicate":                   duplicate,
 		"inference_calls_during_wait": eng.InferenceCallsDuringWait(),
+		"summary_file":                summaryPath,
 		"event":                       ev,
 	}
 	_ = writeJSON(stdout, out)

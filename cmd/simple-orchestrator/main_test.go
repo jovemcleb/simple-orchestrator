@@ -126,3 +126,39 @@ func TestRunCLI_RejectsInvalidSession(t *testing.T) {
 		t.Fatalf("expected non-zero exit code for ambiguous session 'latest'")
 	}
 }
+
+func TestRunCLI_ClaudeWorkerEndToEnd(t *testing.T) {
+	t.Parallel()
+	workers := map[protocol.Provider]runtime.WorkerRunner{
+		protocol.ProviderClaude: &fakeCLIWorker{summary: "MYO_CLAUDE_CLI_OK"},
+	}
+	var out, errBuf bytes.Buffer
+	code := runCLI(context.Background(), []string{
+		"delegate",
+		"--state-dir", t.TempDir(),
+		"--run-key", "key-claude-e2e",
+		"--task-id", "task-1",
+		"--attempt-id", "att-1",
+		"--maestra-provider", "antigravity",
+		"--maestra-session", "agy-sess-1",
+		"--worker-provider", "claude",
+		"--workspace", t.TempDir(),
+		"--target", "README.md",
+		"--acceptance", "MYO_CLAUDE_CLI_OK",
+		"--prompt", "Respond MYO_CLAUDE_CLI_OK",
+		"--auto-ack",
+	}, &out, &errBuf, workers)
+	if code != 0 {
+		t.Fatalf("claude delegate exit=%d stderr=%s", code, errBuf.String())
+	}
+	var resp struct {
+		OK    bool           `json:"ok"`
+		Event protocol.Event `json:"event"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal error = %v", err)
+	}
+	if !resp.OK || resp.Event.SourceProvider != protocol.ProviderClaude || resp.Event.Summary != "MYO_CLAUDE_CLI_OK" {
+		t.Fatalf("unexpected resp: %+v", resp)
+	}
+}
