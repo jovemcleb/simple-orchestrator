@@ -1,11 +1,11 @@
 ---
-name: local-agent-flow
-description: Delegar tarefas entre Codex e Antigravity na mesma máquina usando a ponte local simple-orchestrator. Use quando o usuário pedir para delegar, passar uma tarefa, pedir uma revisão ou análise a outro agente local (Codex ou Antigravity) e receber o resultado de volta neste chat.
+name: simple-orchestrator
+description: Delegar tarefas entre Codex, Antigravity e Claude Code na mesma máquina usando a ponte local simple-orchestrator. Use quando o usuário pedir para delegar, passar uma tarefa, pedir uma revisão ou análise a outro agente local (Codex, Antigravity ou Claude) e receber o resultado de volta neste chat.
 ---
 
-# Local Agent Flow (Codex ⇄ Antigravity)
+# Simple Orchestrator (Codex ⇄ Antigravity ⇄ Claude)
 
-Use esta skill quando o usuário pedir para **delegar uma tarefa a outro agente local** (Codex ou Antigravity) e receber o resultado de volta neste mesmo chat, pela ponte `simple-orchestrator`.
+Use esta skill quando o usuário pedir para **delegar uma tarefa a outro agente local** (Codex, Antigravity ou Claude) e receber o resultado de volta neste mesmo chat, pela ponte `simple-orchestrator`.
 
 Binário instalado por padrão em:
 
@@ -21,21 +21,23 @@ Binário instalado por padrão em:
    - `--change`: o que o worker deve fazer.
    - `--constraints`: limites (por padrão, **somente leitura**; só autorize escrita em arquivos específicos quando o usuário pedir).
    - `--acceptance`: como saber que deu certo (algo observável).
-   - Worker (`codex` ou `antigravity`) e, se o usuário pedir, modelo e esforço.
+   - Worker (`codex`, `antigravity` ou `claude`) e, se o usuário pedir, modelo e esforço.
 3. Nunca acesse banco de dados de negócio real nem faça push/deploy sem autorização explícita.
 
 ## 2. Identificar a sessão atual (nunca use "latest")
 
 - **Codex**: use o valor real de `$env:CODEX_THREAD_ID`.
 - **Antigravity**: use o `Conversation ID` informado em `<user_information>`.
+- **Claude Code**: use o `sessionId` da sessão atual (visível em `~/.claude/sessions/<pid>.json` ou na variável/contexto da sessão, nunca `latest`).
 - Nunca passe `latest`, `last` ou `ultima` como ID: a ponte rejeita sessões ambíguas.
 
 Modelos padrão (quando o usuário não escolher):
 
 | Worker | Padrão | Observação |
 | --- | --- | --- |
-| Antigravity | `gemini-3.8-flash-high`, esforço `high` | No `agy -p`, esse modelo só aceita `--effort high`. |
-| Codex | `gpt-6.1-sol`, esforço `low` | Aceita `--model` e `--effort` explícitos. |
+| Antigravity | `gemini-4-hydrogen-medium`, esforço `medium` | Aceita `low`, `medium`, `high` e `xhigh`. O `gemini-3.8-flash` só funciona se pedido explicitamente e se o plano o oferecer (a ponte nunca o escolhe sozinha). **Atenção:** os modelos compostos `Orchestrator (Neon)` (`gemini-pro-orchestrator-neon`) e `Orchestrator (Argon)` (`gemini-pro-orchestrator-g1-pro`) **não aceitam `--effort`** (o planner roda sempre em `high`; a ponte omite `--effort` automaticamente). Se o usuário pedir `medium` ou `low` em Neon/Hydrogen/Argon, use o modelo direto (`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-argon`) com `--effort medium` ou `low`. A ponte isola a sessão com `--settings` e encerra a janela na hora (R04) se o modelo observado divergir. |
+| Codex | `gpt-6.1-sol`, esforço `low` | Aceita `--model` (`gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.3-astra`, `gpt-6.1-terra`) e `--effort` explícitos. |
+| Claude | `sonnet`, esforço `medium` | Aceita `--model` (`sonnet`, `opus`, `fable` ou nome completo) e `--effort` (`low`, `medium`, `high`, `xhigh`, `max`). Rejeita falhas silenciosas e troca de modelo (R04). |
 
 Chat do worker:
 - **Continuar um chat existente**: passe `--worker-project "<projeto>"` e `--worker-chat "<nome do chat>"`, ou `--worker-session "<ID>"`. O chat **não pode estar aberto em outro lugar**: no Codex, feche-o no Codex Desktop, no VS Code ou em outra janela do Codex (o Codex só permite um app por conversa); no Antigravity, feche outras janelas do `agy` e a conversa na IDE (duas instâncias sobrescrevem o histórico). A ponte recusa na hora quando detecta isso; explique ao usuário o que fechar.
@@ -66,29 +68,29 @@ Chat do worker:
 
 ### Como esperar sem gastar inferência
 
+- **Antigravity (sem `--detach`)**: rode `delegate` normalmente (sem `--detach`). Se o `run_command` passar o comando para segundo plano após 10s, **encerre o turno** sem consultar status nem rodar outros comandos; o Antigravity **acorda o chat automaticamente** com a saída assim que o worker terminar, sem o usuário precisar pedir `collect`.
+- **Claude Code (sem `--detach`)**: rode `delegate` em segundo plano pela ferramenta Bash/PowerShell (`run_in_background`) **sem `--detach`** e encerre o turno; o Claude Code é avisado automaticamente quando o processo terminar.
 - **Codex (padrão: `--detach`)**: o Codex não pode ser acordado por um processo externo. Enquanto um comando roda, o shell devolve o controle ao modelo a cada `yield_time_ms`, e **cada retorno é uma chamada completa ao modelo com todo o contexto do chat**. Por isso, delegue desacoplado:
-  1. Acrescente `--detach` ao comando acima (com `--run-key`). Ele valida a tarefa, inicia a ponte em segundo plano e responde em segundos com `"status": "dispatched"` e o comando `collect`.
+  1. Acrescente `--detach` ao comando acima (com `--run-key`). Ele valida a tarefa, inicia a ponte em segundo plano e responde em segundos com `"status": "dispatched"`, `"summary_file"` e o comando `collect`.
   2. Diga ao usuário que o worker está trabalhando na janela dele, que uma notificação do Windows avisará o fim e que ele deve pedir "pegue o resultado". Mostre o comando `collect`. **Encerre o turno**: não consulte o status, não espere, não rode outros comandos.
   3. Quando o usuário pedir o resultado, rode uma única vez:
      ```powershell
      & "$env:LOCALAPPDATA\Programs\simple-orchestrator\simple-orchestrator.exe" collect --run-key "<chave>" --task-id "task-01" --attempt-id "att-01"
      ```
-     Código `0`: o JSON é o mesmo do `delegate` síncrono. Código `1`: falha, leia `event.summary` ou `error`. Código `3`: o worker ainda está trabalhando; avise o usuário e encerre o turno de novo, sem repetir a consulta.
+     Código `0`: o JSON é o mesmo do `delegate` síncrono (incluindo `summary_file`, um `.summary.md` em texto limpo). Se o retorno for grande ou o terminal truncar o JSON, use `collect ... --summary-only` ou leia diretamente o arquivo `summary_file` (`<chave>__<task>__<attempt>.summary.md`) com o leitor de arquivos para obter o texto integral sem escape JSON. Código `1`: falha, leia `event.summary` ou `error`. Código `3`: o worker ainda está trabalhando; avise o usuário e encerre o turno de novo, sem repetir a consulta.
 - **Codex síncrono** (só se o usuário pedir para esperar no chat): rode sem `--detach`. Abra o comando com `yield_time_ms: 30000` e, enquanto ele roda, use apenas `write_stdin` vazio (`chars: ""`) com `yield_time_ms: 300000`. Entre uma consulta e outra, não escreva mensagens nem rode outros comandos.
-- Nos dois casos, **execute fora do sandbox** (peça aprovação ou escalação): dentro do sandbox a ponte não consegue gravar o estado em `%LOCALAPPDATA%\SimpleOrchestrator` nem abrir a janela do worker (`Access is denied`).
+- Nos dois casos do Codex, **execute fora do sandbox** (peça aprovação ou escalação): dentro do sandbox a ponte não consegue gravar o estado em `%LOCALAPPDATA%\SimpleOrchestrator` nem abrir a janela do worker (`Access is denied`).
 - Se o chat atual já tiver muito contexto, sugira ao usuário delegar a partir de um chat novo e enxuto.
-- **Antigravity**: se o `run_command` passar o comando para segundo plano, **encerre o turno** sem ficar consultando o status; o Antigravity acorda o chat quando o comando terminar.
 
 ### Acompanhamento ao vivo (padrão)
 
-- Toda delegação abre uma janela com a **tela interativa da CLI do worker** (`codex` ou `agy -i`), já com a tarefa como primeiro prompt. O usuário acompanha tudo ao vivo.
+- **Nunca passe `--no-watch` nem `--watch-native=false` por conta própria.** Por padrão, toda delegação DEVE abrir a janela com a **tela interativa da CLI do worker** (`codex`, `agy -i` ou `claude`), já com a tarefa como primeiro prompt, para o usuário acompanhar ao vivo.
+- Só use `--no-watch` (segundo plano sem nenhuma janela) ou `--watch-native=false` (worker sem tela + janela de log somente leitura) quando o **usuário pedir explicitamente** para rodar em segundo plano ou sem abrir janela.
 - A ponte devolve o resultado quando esse primeiro turno termina, e a janela continua aberta. O que o usuário digitar nela depois não entra no resultado.
 - **Não feche a janela antes do fim do turno**: isso interrompe a tarefa e a ponte retorna falha com o motivo.
 - Se a CLI do worker mostrar um diálogo (aviso de limite de uso, confirmação, login), a tarefa fica parada até o usuário responder na janela. Avise o usuário se a espera demorar.
-- `--watch-native=false`: worker sem tela (stream estruturado) e uma janela separada, somente leitura, com o log traduzido. Fechar essa janela não afeta a tarefa.
-- `--no-watch`: worker sem tela e nenhuma janela. Use quando ninguém for acompanhar.
 - Nos dois modos sem tela, o worker Antigravity esvazia temporariamente os MCPs globais de `~/.gemini/config/mcp_config.json` e restaura os bytes exatos ao terminar (conferidos por SHA-256).
-- Em todos os modos, o log legível fica em `%LOCALAPPDATA%\SimpleOrchestrator\live\<run_id>\<task_id>-<attempt_id>.live.log`.
+- Em todos os modos, o log legível fica em `%LOCALAPPDATA%\SimpleOrchestrator\live\<run_id>\<task_id>-<attempt_id>.live.log` e a cópia integral do resumo em `%LOCALAPPDATA%\SimpleOrchestrator\detached\<run_key_ou_id>__<task_id>__<attempt_id>.summary.md`.
 
 ## 4. Confirmar e encerrar
 
@@ -108,5 +110,5 @@ Para consultar ou recuperar uma execução interrompida:
 
 ## Limites
 
-- Nesta versão, o par suportado é **Codex ⇄ Antigravity**. O worker GitHub Copilot é experimental e fica desligado (`--experimental-copilot`).
-- Os workers rodam sem pedir aprovação a cada comando (`--ask-for-approval never` no Codex, `--dangerously-skip-permissions` no Antigravity). Use em projetos confiáveis e mantenha `--constraints` restritivo.
+- Nesta versão, os provedores suportados são **Codex**, **Antigravity** e **Claude Code**. O worker GitHub Copilot é experimental e fica desligado (`--experimental-copilot`).
+- Os workers rodam sem pedir aprovação a cada comando (`--ask-for-approval never` no Codex, `--dangerously-skip-permissions` no Antigravity e `--permission-mode bypassPermissions` no Claude quando não for somente leitura). Use em projetos confiáveis e mantenha `--constraints` restritivo.

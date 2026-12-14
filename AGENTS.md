@@ -23,4 +23,4 @@ Leia somente a skill aplicável, antes de usá-la:
 | Testes Go de entrega, duplicatas, falhas e recuperação | `.agents/skills/golang-testing/SKILL.md` |
 | Desenhar a arquitetura (opcional, não distribuída) | `.agents/skills/desenha-sistema/SKILL.md`, se você a tiver localmente |
 
-Origem, licenças e hashes das skills de terceiros estão em `.agents/skills/sources.json`; preserve a atribuição e registre adaptações. A skill do produto, usada pelos hosts para delegar, é `skills/local-agent-flow/SKILL.md`.
+Origem, licenças e hashes das skills de terceiros estão em `.agents/skills/sources.json`; preserve a atribuição e registre adaptações. A skill do produto, usada pelos hosts para delegar, é `skills/simple-orchestrator/SKILL.md`.

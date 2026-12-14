@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Instala (ou remove) o simple-orchestrator e a skill local-agent-flow no Windows.
+  Instala (ou remove) o simple-orchestrator e a skill simple-orchestrator no Windows.
 
 .DESCRIPTION
   Formas de uso:
@@ -10,7 +10,7 @@
     3) A partir de um clone do repositorio (compila com Go):   .\install.ps1
 
   O binario vai para %LOCALAPPDATA%\Programs\simple-orchestrator e essa pasta e adicionada ao PATH do usuario.
-  A skill e copiada para as pastas de skills do Codex e do Antigravity que existirem nesta maquina.
+  A skill e copiada para as pastas de skills do Codex, do Antigravity e do Claude Code que existirem nesta maquina.
   Copias antigas da skill sao guardadas em %LOCALAPPDATA%\Programs\simple-orchestrator\backups.
 
 .PARAMETER Uninstall
@@ -30,7 +30,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $Repo = 'jovemcleb/simple-orchestrator'
 $ExeName = 'simple-orchestrator.exe'
-$SkillName = 'local-agent-flow'
+$SkillName = 'simple-orchestrator'
+$LegacySkillNames = @('local-agent-flow')
 $InstallDir = Join-Path $env:LOCALAPPDATA 'Programs\simple-orchestrator'
 $StateDir = Join-Path $env:LOCALAPPDATA 'SimpleOrchestrator'
 $BackupDir = Join-Path $InstallDir 'backups'
@@ -45,8 +46,10 @@ function Get-SkillTargets {
     $candidates = @(
         @{ Host = 'Codex';       Parent = (Join-Path $h '.codex');              Dir = (Join-Path $h '.codex\skills') },
         @{ Host = 'Agents';      Parent = (Join-Path $h '.agents');             Dir = (Join-Path $h '.agents\skills') },
-        @{ Host = 'Antigravity'; Parent = (Join-Path $h '.gemini\antigravity'); Dir = (Join-Path $h '.gemini\antigravity\skills') },
-        @{ Host = 'Gemini';      Parent = (Join-Path $h '.gemini');             Dir = (Join-Path $h '.gemini\skills') }
+        @{ Host = 'Antigravity';  Parent = (Join-Path $h '.gemini\antigravity'); Dir = (Join-Path $h '.gemini\antigravity\skills') },
+        @{ Host = 'GeminiConfig'; Parent = (Join-Path $h '.gemini\config');      Dir = (Join-Path $h '.gemini\config\skills') },
+        @{ Host = 'Gemini';       Parent = (Join-Path $h '.gemini');             Dir = (Join-Path $h '.gemini\skills') },
+        @{ Host = 'Claude';       Parent = (Join-Path $h '.claude');             Dir = (Join-Path $h '.claude\skills') }
     )
     $candidates | Where-Object { Test-Path $_.Parent }
 }
@@ -70,11 +73,13 @@ function Add-ToUserPath($dir) {
 if ($Uninstall) {
     Write-Step 'Removendo simple-orchestrator'
     foreach ($t in Get-SkillTargets) {
-        $skill = Join-Path $t.Dir $SkillName
-        $file = Join-Path $skill 'SKILL.md'
-        if ((Test-Path $file) -and (Select-String -Path $file -Pattern 'simple-orchestrator' -Quiet)) {
-            Remove-Item $skill -Recurse -Force
-            Write-Ok "skill removida de $($t.Dir)"
+        foreach ($name in (@($SkillName) + $LegacySkillNames)) {
+            $skill = Join-Path $t.Dir $name
+            $file = Join-Path $skill 'SKILL.md'
+            if ((Test-Path $file) -and (Select-String -Path $file -Pattern 'simple-orchestrator' -Quiet)) {
+                Remove-Item $skill -Recurse -Force
+                Write-Ok "skill $name removida de $($t.Dir)"
+            }
         }
     }
     Remove-FromUserPath $InstallDir
@@ -136,10 +141,22 @@ if (-not (Test-Path $exeSource)) { throw "Binario nao encontrado em $exeSource."
 if (-not (Test-Path (Join-Path $skillSource 'SKILL.md'))) { throw "Skill nao encontrada em $skillSource." }
 
 try {
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+
     # 2. Binary and PATH.
     Write-Step "Instalando o binario em $InstallDir"
     New-Item -ItemType Directory $InstallDir -Force | Out-Null
-    Copy-Item $exeSource (Join-Path $InstallDir $ExeName) -Force
+    Get-ChildItem $InstallDir -Filter 'simple-orchestrator.old*.exe' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    Get-ChildItem $InstallDir -Filter "$ExeName.old-*" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $destExe = Join-Path $InstallDir $ExeName
+    try {
+        Copy-Item $exeSource $destExe -Force
+    } catch [System.IO.IOException] {
+        $oldExe = "$destExe.old-$stamp"
+        Move-Item -Path $destExe -Destination $oldExe -Force
+        Write-Warn2 "binario em uso movido para $(Split-Path $oldExe -Leaf) para nao interromper execucao ativa"
+        Copy-Item $exeSource $destExe -Force
+    }
     Write-Ok $ExeName
     if (Add-ToUserPath $InstallDir) { Write-Ok 'pasta adicionada ao PATH do usuario (abra um terminal novo)' } else { Write-Ok 'pasta ja estava no PATH' }
 
@@ -149,8 +166,17 @@ try {
     if ($targets.Count -eq 0) {
         Write-Warn2 'Nenhuma pasta do Codex (~/.codex) ou do Antigravity (~/.gemini) encontrada. Instale os hosts e rode este instalador de novo.'
     }
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     foreach ($t in $targets) {
+        foreach ($legacy in $LegacySkillNames) {
+            $legacyDest = Join-Path $t.Dir $legacy
+            $legacyFile = Join-Path $legacyDest 'SKILL.md'
+            if ((Test-Path $legacyFile) -and (Select-String -Path $legacyFile -Pattern 'simple-orchestrator' -Quiet)) {
+                $bk = Join-Path $BackupDir "$($t.Host)-$legacy-$stamp"
+                New-Item -ItemType Directory $BackupDir -Force | Out-Null
+                Move-Item $legacyDest $bk
+                Write-Host "  skill antiga $legacy movida para $bk"
+            }
+        }
         $dest = Join-Path $t.Dir $SkillName
         if (Test-Path $dest) {
             $same = (Test-Path (Join-Path $dest 'SKILL.md')) -and ((Get-FileHash (Join-Path $dest 'SKILL.md')).Hash -eq (Get-FileHash (Join-Path $skillSource 'SKILL.md')).Hash)
@@ -176,11 +202,12 @@ $checks = @(
     @{ Name = 'Antigravity CLI (agy)';     Ok = (Test-Path $agy) -or [bool](Get-Command agy -ErrorAction SilentlyContinue); Hint = 'instale o Google Antigravity (https://antigravity.google), abra-o uma vez e faca login; a CLI fica em %LOCALAPPDATA%\agy\bin\agy.exe' },
     @{ Name = 'Python 3 (python)';         Ok = [bool](Get-Command python -ErrorAction SilentlyContinue); Hint = 'necessario para ler os historicos do Codex/Antigravity: https://www.python.org/downloads/' },
     @{ Name = 'Node.js (node)';            Ok = [bool](Get-Command node -ErrorAction SilentlyContinue); Hint = 'necessario para o Codex CLI instalado via npm' },
+    @{ Name = 'Claude Code CLI (claude)';  Ok = [bool](Get-Command claude -ErrorAction SilentlyContinue); Hint = 'opcional; necessario apenas ao delegar para/de Claude Code' },
     @{ Name = 'Windows Terminal (wt)';     Ok = [bool](Get-Command wt -ErrorAction SilentlyContinue); Hint = 'opcional; sem ele as janelas abrem no console classico' }
 )
 $missing = 0
 foreach ($c in $checks) {
-    if ($c.Ok) { Write-Ok $c.Name } else { Write-Warn2 "$($c.Name) nao encontrado: $($c.Hint)"; if ($c.Name -notlike 'Windows Terminal*') { $missing++ } }
+    if ($c.Ok) { Write-Ok $c.Name } else { Write-Warn2 "$($c.Name) nao encontrado: $($c.Hint)"; if ($c.Name -notlike 'Windows Terminal*' -and $c.Name -notlike 'Claude Code*') { $missing++ } }
 }
 
 Write-Host ''
@@ -190,9 +217,9 @@ if ($missing -gt 0) {
     Write-Host 'Pronto. Proximos passos:' -ForegroundColor Green
 }
 Write-Host '  1. Abra um terminal novo e confira: simple-orchestrator version'
-Write-Host '  2. Reinicie o Codex e o Antigravity para carregarem a skill.'
+Write-Host '  2. Reinicie o Codex, o Antigravity e o Claude Code para carregarem a skill.'
 Write-Host '  3. No chat, peca por exemplo:'
-Write-Host '     "Use a skill local-agent-flow e delegue ao Antigravity: revise o README e liste 3 melhorias (somente leitura)."'
+Write-Host '     "Use a skill simple-orchestrator e delegue ao Antigravity: revise o README e liste 3 melhorias (somente leitura)."'
 Write-Host '  4. No Codex, aprove a execucao do comando fora do sandbox quando ele pedir.'
 Write-Host ''
 Write-Host "Ajuda: $InstallDir\$ExeName delegate -h   |   Remover: .\install.ps1 -Uninstall"

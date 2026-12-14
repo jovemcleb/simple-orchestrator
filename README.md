@@ -1,12 +1,12 @@
 # Simple Orchestrator
 
-Delegue tarefas entre o **Codex** e o **Antigravity** na sua máquina e acompanhe o outro agente trabalhando **ao vivo**, na tela da própria CLI. Quando ele termina, o resultado volta sozinho para o chat que pediu.
+Delegue tarefas entre o **Codex**, o **Antigravity** e o **Claude Code** na sua máquina e acompanhe o outro agente trabalhando **ao vivo**, na tela da própria CLI. Quando ele termina, o resultado volta para o chat que pediu.
 
 ```text
 Você, no chat do Codex:  "delegue ao Antigravity: revise o README e liste 3 melhorias"
         │
         ▼
- skill local-agent-flow ──► simple-orchestrator delegate
+ skill simple-orchestrator ──► simple-orchestrator delegate
                                    │
                                    ├─► abre uma janela com o `agy` já executando a tarefa (você assiste)
                                    │
@@ -14,9 +14,9 @@ Você, no chat do Codex:  "delegue ao Antigravity: revise o README e liste 3 mel
                                        (a janela continua aberta para você ler)
 ```
 
-Funciona nos dois sentidos: o Codex delega ao Antigravity, e o Antigravity delega ao Codex.
+Funciona em todas as direções entre **Codex**, **Antigravity** e **Claude Code**.
 
-> **Estado:** primeira versão (v0.1). Windows apenas. Validado com Codex CLI 0.163–0.164 e Antigravity CLI 1.4.6. Veja [Limitações](#limitações).
+> **Estado:** Windows apenas. Validado com Codex CLI 0.177, Antigravity CLI 1.5.30 e Claude Code 2.1.346. Veja [Limitações](#limitações).
 
 ## Requisitos
 
@@ -26,6 +26,7 @@ Funciona nos dois sentidos: o Codex delega ao Antigravity, e o Antigravity deleg
 | [Node.js](https://nodejs.org/) (com npm) | O Codex CLI é instalado pelo npm. | `node --version` |
 | [Codex CLI](https://github.com/openai/codex), logado | Worker e maestra Codex. Instale com `npm install -g @openai/codex` e faça `codex login`. | `codex --version` |
 | Antigravity CLI (`agy`), logada | Worker e maestra Antigravity. Instale o [Google Antigravity](https://antigravity.google), faça login e, se `agy` não estiver no PATH, rode `& "$env:LOCALAPPDATA\agy\bin\agy.exe" install`. | `agy --version` |
+| Claude Code CLI (`claude`), logada *(opcional)* | Worker e maestra Claude Code. Instale o Claude Code e faça login (`claude auth login`). | `claude --version` |
 | [Python 3](https://www.python.org/downloads/) no PATH | A ponte o usa para ler e atualizar os históricos do Codex e do Antigravity. | `python --version` |
 | Windows Terminal (opcional) | Abas em vez do console clássico. | `wt --version` |
 
@@ -51,10 +52,10 @@ cd simple-orchestrator
 
 O instalador:
 1. coloca `simple-orchestrator.exe` em `%LOCALAPPDATA%\Programs\simple-orchestrator` e adiciona essa pasta ao seu PATH;
-2. copia a skill `local-agent-flow` para as pastas de skills do Codex (`~/.codex/skills`, `~/.agents/skills`) e do Antigravity (`~/.gemini/antigravity/skills`, `~/.gemini/skills`) que existirem, guardando cópias antigas em `...\simple-orchestrator\backups`;
+2. copia a skill `simple-orchestrator` para as pastas de skills do Codex (`~/.codex/skills`, `~/.agents/skills`), do Antigravity (`~/.gemini/antigravity/skills`, `~/.gemini/skills`) e do Claude Code (`~/.claude/skills`) que existirem, guardando cópias antigas em `...\simple-orchestrator\backups`;
 3. confere os pré-requisitos e avisa o que falta (os avisos não interrompem a instalação).
 
-Depois, **reinicie o Codex e o Antigravity** para eles carregarem a skill.
+Depois, **reinicie o Codex, o Antigravity e o Claude Code** para eles carregarem a skill.
 
 ### Conferir a instalação
 
@@ -73,11 +74,15 @@ Se tudo responder, faça o primeiro uso abaixo com uma tarefa pequena. Se o work
 
 No chat do **Codex** (Desktop, extensão do VS Code ou CLI):
 
-> Use a skill local-agent-flow e delegue ao Antigravity: leia o README.md e liste 3 melhorias. Somente leitura.
+> Use a skill simple-orchestrator e delegue ao Antigravity: leia o README.md e liste 3 melhorias. Somente leitura.
 
 No chat do **Antigravity**:
 
-> Use a skill local-agent-flow e delegue ao Codex: revise `src/app.ts` e aponte possíveis bugs. Somente leitura.
+> Use a skill simple-orchestrator e delegue ao Codex: revise `src/app.ts` e aponte possíveis bugs. Somente leitura.
+
+No chat do **Claude Code**:
+
+> Use a skill simple-orchestrator e delegue ao Antigravity: revise `README.md` e liste 3 melhorias. Somente leitura.
 
 O que acontece:
 1. O agente monta a tarefa (alvo, objetivo, limites e critério de aceite) e chama `simple-orchestrator delegate`, informando o ID da conversa atual (a skill ensina onde achá-lo).
@@ -118,7 +123,7 @@ Capture `stdout` e `stderr`.
 
 | Modo | Como ativar | O que você vê |
 | --- | --- | --- |
-| **Tela interativa** (padrão) | nada | A CLI do worker (`codex` ou `agy -i`) numa janela, com a tarefa como primeiro prompt. **Não feche antes do fim do turno**: isso interrompe a tarefa. Se a CLI mostrar um diálogo (por exemplo, aviso de limite de uso ou confirmação), responda na janela; enquanto isso a tarefa fica parada. |
+| **Tela interativa** (padrão) | nada | A CLI do worker (`codex`, `agy -i` ou `claude`) numa janela, com a tarefa como primeiro prompt. **Não feche antes do fim do turno**: isso interrompe a tarefa. Se a CLI mostrar um diálogo (por exemplo, aviso de limite de uso ou confirmação), responda na janela; enquanto isso a tarefa fica parada. |
 | Log traduzido | `--watch-native=false` | Worker sem tela e uma janela somente leitura com os eventos em texto. Fechar essa janela não afeta a tarefa. |
 | Sem janela | `--no-watch` | Worker sem tela e nada abre; use quando ninguém for acompanhar. |
 
@@ -139,11 +144,11 @@ Principais opções do `delegate` (veja todas com `simple-orchestrator delegate 
 
 | Opção | Descrição |
 | --- | --- |
-| `--maestra-provider`, `--maestra-session` | Quem pediu (`codex` ou `antigravity`) e o ID real da sessão que recebe o resultado. |
-| `--worker-provider` | Quem executa: `codex` ou `antigravity`. |
+| `--maestra-provider`, `--maestra-session` | Quem pediu (`codex`, `antigravity` ou `claude`) e o ID real da sessão que recebe o resultado. |
+| `--worker-provider` | Quem executa: `codex`, `antigravity` ou `claude`. |
 | `--workspace` | Pasta do projeto onde o worker trabalha. |
 | `--target`, `--change`, `--constraints`, `--acceptance`, `--prompt` | A tarefa: alvo, objetivo, limites, critério de aceite e instruções extras. |
-| `--model`, `--effort` | Modelo e esforço do worker. Padrões: Codex `gpt-6.1-sol`/`low`; Antigravity `gemini-3.8-flash-high`/`high`. |
+| `--model`, `--effort` | Modelo e esforço do worker. Padrões: Codex `gpt-6.1-sol`/`low`; Antigravity `gemini-4-hydrogen-medium`/`medium`; Claude `sonnet`/`medium`. |
 | `--read-only` | Codex em sandbox somente leitura. |
 | `--worker-session` ou `--worker-project` + `--worker-chat` | Continua um chat existente do worker em vez de criar um novo. |
 | `--worker-chat-title` | Título do chat novo. |
@@ -168,10 +173,10 @@ O retorno não é automático: é você quem avisa o chat. No Antigravity isso n
 
 É importante saber antes de usar:
 
-- **Workers sem confirmação por comando.** O Codex roda com `--ask-for-approval never`, e o Antigravity com `--dangerously-skip-permissions`. Use em projetos confiáveis e peça limites claros (por exemplo, "somente leitura").
+- **Workers sem confirmação por comando.** O Codex roda com `--ask-for-approval never`, o Antigravity com `--dangerously-skip-permissions` e o Claude com `--permission-mode bypassPermissions` (ou `plan` com `--read-only`). Use em projetos confiáveis e peça limites claros (por exemplo, "somente leitura").
 - **Históricos dos apps.** Para o chat delegado aparecer no Codex e no Antigravity, a ponte atualiza os arquivos locais deles (`~/.codex/state_5.sqlite` e `session_index.jsonl`; `~/.gemini/antigravity*/conversation_summaries.db`). Esses formatos não são públicos e podem mudar em atualizações dos apps.
 - **MCPs do Antigravity (só nos modos sem tela: `--watch-native=false` ou `--no-watch`).** Para o `agy` sem tela não travar, a ponte esvazia temporariamente `mcpServers` em `~/.gemini/config/mcp_config.json` e restaura os bytes originais no fim, conferindo o SHA-256. Durante essa janela, novos `agy` iniciam sem MCPs.
-- **Janelas.** Com o Windows Terminal instalado, o worker abre numa janela nova com o perfil **Windows PowerShell** e um título fixo (`Simple Orchestrator · agy` ou `· codex`). Para voltar ao console clássico, defina `SIMPLE_ORCHESTRATOR_CONSOLE=classic`. Sem o Windows Terminal, a ponte tenta criar a janela fora do grupo de processos de quem chamou (direto ou via WMI), para ela continuar aberta depois que o comando termina. Se o Windows não permitir nenhum dos dois, a janela abre mesmo assim, mas fecha quando o comando da maestra terminar.
+- **Janelas.** Com o Windows Terminal instalado, o worker abre numa janela nova com o perfil **Windows PowerShell** e um título fixo (`Simple Orchestrator · agy`, `· codex` ou `· claude`). Para voltar ao console clássico, defina `SIMPLE_ORCHESTRATOR_CONSOLE=classic`. Sem o Windows Terminal, a ponte tenta criar a janela fora do grupo de processos de quem chamou (direto ou via WMI), para ela continuar aberta depois que o comando termina. Se o Windows não permitir nenhum dos dois, a janela abre mesmo assim, mas fecha quando o comando da maestra terminar.
 - **Estado.** Diário, outbox e logs ficam em `%LOCALAPPDATA%\SimpleOrchestrator`.
 
 ## Solução de problemas
@@ -187,15 +192,14 @@ O retorno não é automático: é você quem avisa o chat. No Antigravity isso n
 | O worker falha logo no início por autenticação | Faça login de novo na CLI (`codex login`, ou abra o `agy` e entre na conta). |
 | O chat delegado não aparece no Codex Desktop | O Desktop mantém a lista em memória; recarregue ou reinicie o app. |
 | `--model gemini-3.8-flash-high conflicts with --effort` | No `agy -p`, esse modelo só aceita `--effort high`. |
-| A skill não aparece no host | Reinicie o app depois de instalar. Se o host usar outra pasta de skills, copie `skills/local-agent-flow` para ela. |
+| A skill não aparece no host | Reinicie o app depois de instalar. Se o host usar outra pasta de skills, copie `skills/simple-orchestrator` para ela. |
 | `python` não encontrado | Instale o Python 3 e deixe-o no PATH. |
 | Quero ver o que aconteceu | Abra o log em `%LOCALAPPDATA%\SimpleOrchestrator\live\<run_id>\`. |
 
 ## Limitações
 
-- Par suportado: **Codex ⇄ Antigravity**, no Windows.
+- Provedores suportados: **Codex ⇄ Antigravity ⇄ Claude Code**, no Windows.
 - A ponte devolve o resultado do **primeiro turno** do worker; perguntas do worker com ida e volta e vários workers em paralelo ainda não existem.
-- No Antigravity interativo, o modelo observado aparece como `unknown` (o transcript não registra o modelo).
 - O título dado ao chat delegado ainda não é aplicado no índice da IDE do Antigravity.
 - **GitHub Copilot (experimental):** existe um adaptador (`--experimental-copilot`, com `--model` e `--effort` obrigatórios), mas ele só funciona se a CLI do Copilot estiver logada numa conta que libere modelos explícitos. Se a CLI trocar o modelo pedido por outro, a ponte falha em vez de aceitar a troca.
 
@@ -209,7 +213,7 @@ Ou, numa pasta com o `install.ps1`: `.\install.ps1 -Uninstall`. Adicione `-Purge
 
 ## Contribuir
 
-Quer adicionar o Claude Code, o OpenCode ou outra CLI? Leia o [CONTRIBUTING.md](CONTRIBUTING.md), que explica como criar um provedor seguindo o mesmo padrão. O planejamento e as decisões estão em [.specs/](.specs/), e as validações reais em [docs/validation/](docs/validation/).
+Quer adicionar o OpenCode ou outra CLI? Leia o [CONTRIBUTING.md](CONTRIBUTING.md), que explica como criar um provedor seguindo o mesmo padrão. O planejamento e as decisões estão em [.specs/](.specs/), e as validações reais em [docs/validation/](docs/validation/).
 
 ## Licença
 

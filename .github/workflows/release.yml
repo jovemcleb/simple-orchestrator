@@ -26,7 +26,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           New-Item -ItemType Directory dist/pkg/skills -Force | Out-Null
           go build -trimpath -ldflags "-s -w -X main.version=$tag" -o dist/pkg/simple-orchestrator.exe ./cmd/simple-orchestrator
-          Copy-Item skills/local-agent-flow dist/pkg/skills/local-agent-flow -Recurse
+          Copy-Item skills/simple-orchestrator dist/pkg/skills/simple-orchestrator -Recurse
           Copy-Item install.ps1, README.md, LICENSE dist/pkg/
           Compress-Archive -Path dist/pkg/* -DestinationPath dist/simple-orchestrator-windows-amd64.zip
           (Get-FileHash dist/simple-orchestrator-windows-amd64.zip -Algorithm SHA256).Hash.ToLower() + "  simple-orchestrator-windows-amd64.zip" | Set-Content dist/SHA256SUMS.txt

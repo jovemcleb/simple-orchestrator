@@ -38,7 +38,7 @@ Use mensagens no formato [Conventional Commits](https://www.conventionalcommits.
 | `internal/providers/codex` | Worker Codex e as peças compartilhadas de janela: `DefaultNativeLauncher` e `ResolveNodeCLI`. |
 | `internal/providers/antigravity` | Worker Antigravity (sem tela e interativo). |
 | `internal/providers/copilot` | Worker GitHub Copilot (experimental): bom exemplo completo dos dois modos. |
-| `skills/local-agent-flow` | Skill que os hosts usam para delegar. |
+| `skills/simple-orchestrator` | Skill que os hosts usam para delegar. |
 | `.specs/`, `docs/validation/` | Requisitos (R01–R16), decisões e evidências de ensaios reais. |
 
 ## Regras que todo provedor segue
@@ -127,7 +127,7 @@ Faça ensaios curtos e baratos (ex.: "Responda apenas TOKEN_OK") e registre em `
 | Continuar um chat existente do novo provedor | Sim |
 | Novo provedor como maestra → Codex ou Antigravity | Só se ele também puder ser maestra |
 
-Depois, atualize `skills/local-agent-flow/SKILL.md`, o `README.md` (requisitos, limitações) e `.specs/project/STATE.md`.
+Depois, atualize `skills/simple-orchestrator/SKILL.md`, o `README.md` (requisitos, limitações) e `.specs/project/STATE.md`.
 
 ## Skills de desenvolvimento
 
