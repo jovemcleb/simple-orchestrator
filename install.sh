@@ -286,12 +286,6 @@ check_cmd() {
 
 check_cmd "Codex CLI (codex)" "codex" 1 "npm install -g @openai/codex && codex login"
 check_cmd "Antigravity CLI (agy)" "agy" 1 "instale o Google Antigravity e deixe agy no PATH"
-if command -v python3 >/dev/null 2>&1 || command -v python >/dev/null 2>&1; then
-  ok "Python 3 (python3/python)"
-else
-  warn "Python 3 não encontrado: necessário para ler os históricos do Codex/Antigravity"
-  missing=$((missing + 1))
-fi
 check_cmd "Node.js (node)" "node" 1 "necessário para o Codex CLI instalado via npm"
 check_cmd "Claude Code CLI (claude)" "claude" 0 "opcional; necessário apenas ao delegar para/de Claude Code"
 
