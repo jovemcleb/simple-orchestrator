@@ -58,6 +58,23 @@ func uriToPath(urisJSON string) string {
 	return filepath.Clean(filepath.FromSlash(u))
 }
 
+func escapeURISegment(seg string) string {
+	const hexDigits = "0123456789ABCDEF"
+	var b strings.Builder
+	b.Grow(len(seg))
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('%')
+			b.WriteByte(hexDigits[c>>4])
+			b.WriteByte(hexDigits[c&0x0f])
+		}
+	}
+	return b.String()
+}
+
 func pathToIDEURI(p string) string {
 	if p == "" {
 		return ""
@@ -72,14 +89,14 @@ func pathToIDEURI(p string) string {
 		rest := strings.TrimPrefix(norm[2:], "/")
 		segs := strings.Split(rest, "/")
 		for i, s := range segs {
-			segs[i] = url.PathEscape(s)
+			segs[i] = escapeURISegment(s)
 		}
 		b, _ := json.Marshal([]string{fmt.Sprintf("file:///%s%%3A/%s", drive, strings.Join(segs, "/"))})
 		return string(b)
 	}
 	segs := strings.Split(strings.TrimPrefix(norm, "/"), "/")
 	for i, s := range segs {
-		segs[i] = url.PathEscape(s)
+		segs[i] = escapeURISegment(s)
 	}
 	b, _ := json.Marshal([]string{"file:///" + strings.Join(segs, "/")})
 	return string(b)
@@ -87,6 +104,10 @@ func pathToIDEURI(p string) string {
 
 func copyFile(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	srcInfo, err := os.Stat(src)
+	if err != nil {
 		return err
 	}
 	in, err := os.Open(src)
@@ -102,7 +123,11 @@ func copyFile(src, dst string) error {
 		_ = out.Close()
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	_ = os.Chtimes(dst, srcInfo.ModTime(), srcInfo.ModTime())
+	return nil
 }
 
 func copyDir(src, dst string) error {
@@ -291,6 +316,9 @@ func resolveOrSyncAntigravityIDE(ctx context.Context, payload map[string]any) (m
 				cliConv := filepath.Join(cliDir, "conversations", sid+".db"+ext)
 				srcInfo, serr := os.Stat(ideConv)
 				if serr != nil {
+					if ext != "" {
+						_ = os.Remove(cliConv)
+					}
 					continue
 				}
 				if dstInfo, derr := os.Stat(cliConv); derr != nil || srcInfo.ModTime().After(dstInfo.ModTime()) {
@@ -323,6 +351,8 @@ func resolveOrSyncAntigravityIDE(ctx context.Context, payload map[string]any) (m
 				ideConv := filepath.Join(ideDir, "conversations", sid+".db"+ext)
 				if _, err := os.Stat(cliConv); err == nil {
 					_ = copyFile(cliConv, ideConv)
+				} else if ext != "" {
+					_ = os.Remove(ideConv)
 				}
 			}
 			cliBrain := filepath.Join(cliDir, "brain", sid)

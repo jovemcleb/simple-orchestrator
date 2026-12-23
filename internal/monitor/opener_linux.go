@@ -16,6 +16,7 @@ var defaultLinuxTerminals = []string{
 	"konsole",
 	"kitty",
 	"alacritty",
+	"wezterm",
 	"xfce4-terminal",
 	"xterm",
 }
@@ -34,6 +35,8 @@ func linuxTermArgs(bin, title string, execArgs []string) []string {
 		return append([]string{"--title", title}, execArgs...)
 	case "alacritty":
 		return append([]string{"--title", title, "-e"}, execArgs...)
+	case "wezterm":
+		return append([]string{"start", "--"}, execArgs...)
 	case "xfce4-terminal":
 		return append([]string{"--title=" + title, "-x"}, execArgs...)
 	case "xterm":

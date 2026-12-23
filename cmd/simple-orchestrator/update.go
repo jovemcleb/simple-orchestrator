@@ -176,40 +176,62 @@ func fetchLatestRelease(ctx context.Context) (string, string, error) {
 }
 
 func runInstallScriptUpdate(ctx context.Context, targetTag string, stdout, stderr io.Writer) error {
-	scriptURL := defaultInstallScriptURL
-	pattern := "simple-orchestrator-install-*.ps1"
+	scriptName := "install.ps1"
+	fallbackURL := defaultInstallScriptURL
 	if runtime.GOOS != "windows" {
-		scriptURL = defaultInstallShURL
-		pattern = "simple-orchestrator-install-*.sh"
+		scriptName = "install.sh"
+		fallbackURL = defaultInstallShURL
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scriptURL, nil)
+
+	urls := []string{fallbackURL}
+	if tag := strings.TrimSpace(targetTag); tag != "" {
+		tagURL := fmt.Sprintf("https://raw.githubusercontent.com/jovemcleb/simple-orchestrator/%s/%s", tag, scriptName)
+		urls = []string{tagURL, fallbackURL}
+	}
+
+	var body []byte
+	var lastStatus int
+	for i, scriptURL := range urls {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, scriptURL, nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("User-Agent", "simple-orchestrator/"+version)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return err
+		}
+		lastStatus = resp.StatusCode
+		if resp.StatusCode == http.StatusNotFound && i+1 < len(urls) {
+			_ = resp.Body.Close()
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			_ = resp.Body.Close()
+			return fmt.Errorf("download do instalador falhou: HTTP %d", resp.StatusCode)
+		}
+		var rerr error
+		body, rerr = io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		_ = resp.Body.Close()
+		if rerr != nil {
+			return rerr
+		}
+		break
+	}
+	if len(body) == 0 {
+		return fmt.Errorf("download do instalador falhou: HTTP %d", lastStatus)
+	}
+
+	// Isolate the script in a private temp directory so install.sh never treats
+	// unrelated or attacker-planted files in shared /tmp as ROOT.
+	tmpDir, err := os.MkdirTemp("", "simple-orchestrator-update-*")
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "simple-orchestrator/"+version)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download do instalador falhou: HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp("", pattern)
-	if err != nil {
-		return err
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
-	if _, err := tmp.Write(body); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
+	defer os.RemoveAll(tmpDir)
+	_ = os.Chmod(tmpDir, 0o700)
+	tmpPath := filepath.Join(tmpDir, scriptName)
+	if err := os.WriteFile(tmpPath, body, 0o700); err != nil {
 		return err
 	}
 

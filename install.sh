@@ -184,10 +184,12 @@ else
   fi
   ASSET_NAME="${BIN_NAME}-${OS_NAME}-${ARCH_NAME}.tar.gz"
   if [ -n "$VERSION" ]; then
-    URL="https://github.com/${REPO}/releases/download/${VERSION}/${ASSET_NAME}"
+    BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
   else
-    URL="https://github.com/${REPO}/releases/latest/download/${ASSET_NAME}"
+    BASE_URL="https://github.com/${REPO}/releases/latest/download"
   fi
+  URL="${BASE_URL}/${ASSET_NAME}"
+  SUMS_URL="${BASE_URL}/SHA256SUMS.txt"
   step "Baixando a release (${TAG_PATH}) de github.com/${REPO}: ${ASSET_NAME}"
   if ! command -v curl >/dev/null 2>&1; then
     echo "Erro: curl não encontrado." >&2
@@ -195,8 +197,23 @@ else
   fi
   WORK="$(mktemp -d)"
   ARCHIVE="${WORK}/${ASSET_NAME}"
+  SUMS_FILE="${WORK}/SHA256SUMS.txt"
   if ! curl -fsSL -H "User-Agent: simple-orchestrator-installer" "$URL" -o "$ARCHIVE"; then
     echo "Erro: não foi possível baixar ${URL}." >&2
+    exit 1
+  fi
+  if ! curl -fsSL -H "User-Agent: simple-orchestrator-installer" "$SUMS_URL" -o "$SUMS_FILE"; then
+    echo "Erro: não foi possível baixar ${SUMS_URL} para verificar integridade." >&2
+    exit 1
+  fi
+  EXPECTED_HASH="$(awk -v name="$ASSET_NAME" '$2 == name || $2 == "*"name { print $1; exit }' "$SUMS_FILE")"
+  ACTUAL_HASH="$(sha256_file "$ARCHIVE")"
+  if [ -z "$EXPECTED_HASH" ]; then
+    echo "Erro: ${ASSET_NAME} não consta em SHA256SUMS.txt." >&2
+    exit 1
+  fi
+  if [ -n "$ACTUAL_HASH" ] && [ "$ACTUAL_HASH" != "$EXPECTED_HASH" ]; then
+    echo "Erro: checksum SHA-256 inválido para ${ASSET_NAME} (esperado ${EXPECTED_HASH}, obtido ${ACTUAL_HASH})." >&2
     exit 1
   fi
   tar -xzf "$ARCHIVE" -C "$WORK"

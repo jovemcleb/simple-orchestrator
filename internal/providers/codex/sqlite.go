@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -25,6 +26,7 @@ func SQLiteDSN(path string, readOnly bool) string {
 	}
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(5000)")
+	q.Set("_time_format", "sqlite")
 	if readOnly {
 		q.Set("mode", "ro")
 	}
@@ -153,11 +155,8 @@ func desktopCWD(ctx context.Context, db *sql.DB, ws string) string {
 		return ""
 	}
 	if goruntime.GOOS != "windows" {
-		if real, err := filepath.EvalSymlinks(ws); err == nil {
+		if real, err := resolveRealPath(ws); err == nil {
 			return real
-		}
-		if abs, err := filepath.Abs(ws); err == nil {
-			return abs
 		}
 		return ws
 	}
@@ -174,7 +173,7 @@ func desktopCWD(ctx context.Context, db *sql.DB, ws string) string {
 	}
 	clean := strings.ReplaceAll(ws, `\\?\`, "")
 	real := clean
-	if r, err := filepath.EvalSymlinks(clean); err == nil {
+	if r, err := resolveRealPath(clean); err == nil {
 		real = r
 	} else if abs, err := filepath.Abs(clean); err == nil {
 		real = abs
@@ -198,7 +197,9 @@ func updateRolloutHeader(rolloutPath, workspace string) {
 		return
 	}
 	var first map[string]any
-	if json.Unmarshal([]byte(lines[0]), &first) != nil {
+	dec := json.NewDecoder(strings.NewReader(lines[0]))
+	dec.UseNumber()
+	if dec.Decode(&first) != nil {
 		return
 	}
 	payload, ok := first["payload"].(map[string]any)
@@ -220,11 +221,13 @@ func updateRolloutHeader(rolloutPath, workspace string) {
 		return
 	}
 	first["payload"] = payload
-	b, err := json.Marshal(first)
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(first) != nil {
 		return
 	}
-	lines[0] = string(b) + "\n"
+	lines[0] = buf.String()
 	_ = os.WriteFile(rolloutPath, []byte(strings.Join(lines, "")), 0o644)
 }
 
