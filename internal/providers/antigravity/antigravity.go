@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -41,8 +42,14 @@ type Adapter struct {
 
 func NewAdapter(cliPath, mcpConfigPath string, autoSkipMCP bool) *Adapter {
 	if strings.TrimSpace(cliPath) == "" {
-		home, _ := os.UserHomeDir()
-		cliPath = filepath.Join(home, "AppData", "Local", "agy", "bin", "agy.EXE")
+		if p, err := exec.LookPath("agy"); err == nil {
+			cliPath = p
+		} else if goruntime.GOOS == "windows" {
+			home, _ := os.UserHomeDir()
+			cliPath = filepath.Join(home, "AppData", "Local", "agy", "bin", "agy.EXE")
+		} else {
+			cliPath = "agy"
+		}
 	}
 	if strings.TrimSpace(mcpConfigPath) == "" {
 		home, _ := os.UserHomeDir()
@@ -134,6 +141,8 @@ def same_dir(a, b):
 
 def ide_language_server():
     # Locates the running Antigravity IDE language server (CSRF token from its command line, port from netstat).
+    if os.name != "nt":
+        return []
     import subprocess
     try:
         ps = subprocess.run(["powershell", "-NoProfile", "-Command",
@@ -307,7 +316,7 @@ func resolveOrSyncAntigravityIDE(ctx context.Context, payload map[string]any) (m
 	if err != nil {
 		return nil, err
 	}
-	proc := exec.CommandContext(ctx, "python", "-c", agyResolveAndSyncPy)
+	proc := exec.CommandContext(ctx, codex.FindPython(), "-c", agyResolveAndSyncPy)
 	proc.Stdin = bytes.NewReader(inBytes)
 	var out, stderr bytes.Buffer
 	proc.Stdout = &out

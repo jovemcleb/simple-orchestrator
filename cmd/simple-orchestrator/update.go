@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 const (
 	defaultReleasesAPIURL   = "https://api.github.com/repos/jovemcleb/simple-orchestrator/releases/latest"
 	defaultInstallScriptURL = "https://raw.githubusercontent.com/jovemcleb/simple-orchestrator/main/install.ps1"
+	defaultInstallShURL     = "https://raw.githubusercontent.com/jovemcleb/simple-orchestrator/main/install.sh"
 	updateCheckTTL          = 24 * time.Hour
 	passiveCheckTimeout     = 2 * time.Second
 	explicitCheckTimeout    = 10 * time.Second
@@ -174,7 +176,13 @@ func fetchLatestRelease(ctx context.Context) (string, string, error) {
 }
 
 func runInstallScriptUpdate(ctx context.Context, targetTag string, stdout, stderr io.Writer) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, defaultInstallScriptURL, nil)
+	scriptURL := defaultInstallScriptURL
+	pattern := "simple-orchestrator-install-*.ps1"
+	if runtime.GOOS != "windows" {
+		scriptURL = defaultInstallShURL
+		pattern = "simple-orchestrator-install-*.sh"
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, scriptURL, nil)
 	if err != nil {
 		return err
 	}
@@ -185,13 +193,13 @@ func runInstallScriptUpdate(ctx context.Context, targetTag string, stdout, stder
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download do install.ps1 falhou: HTTP %d", resp.StatusCode)
+		return fmt.Errorf("download do instalador falhou: HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp("", "simple-orchestrator-install-*.ps1")
+	tmp, err := os.CreateTemp("", pattern)
 	if err != nil {
 		return err
 	}
@@ -205,11 +213,20 @@ func runInstallScriptUpdate(ctx context.Context, targetTag string, stdout, stder
 		return err
 	}
 
-	psArgs := []string{"-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tmpPath}
-	if strings.TrimSpace(targetTag) != "" {
-		psArgs = append(psArgs, "-Version", strings.TrimSpace(targetTag))
+	var c *exec.Cmd
+	if runtime.GOOS == "windows" {
+		psArgs := []string{"-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", tmpPath}
+		if strings.TrimSpace(targetTag) != "" {
+			psArgs = append(psArgs, "-Version", strings.TrimSpace(targetTag))
+		}
+		c = exec.CommandContext(ctx, "powershell.exe", psArgs...)
+	} else {
+		shArgs := []string{tmpPath}
+		if strings.TrimSpace(targetTag) != "" {
+			shArgs = append(shArgs, "--version", strings.TrimSpace(targetTag))
+		}
+		c = exec.CommandContext(ctx, "bash", shArgs...)
 	}
-	c := exec.CommandContext(ctx, "powershell.exe", psArgs...)
 	c.Stdout = stdout
 	c.Stderr = stderr
 	return c.Run()

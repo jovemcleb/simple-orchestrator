@@ -1,6 +1,6 @@
 # Contribuindo
 
-Obrigado por querer ajudar! Este guia explica como preparar o ambiente, as regras que todo provedor segue e o passo a passo para adicionar uma nova CLI (Claude Code, OpenCode etc.).
+Obrigado por querer ajudar! Este guia explica como preparar o ambiente, as regras que todo provedor segue e o passo a passo para adicionar uma nova CLI (OpenCode, Gemini CLI etc.).
 
 ## Ambiente
 
@@ -30,13 +30,14 @@ Use mensagens no formato [Conventional Commits](https://www.conventionalcommits.
 
 | Caminho | Papel |
 | --- | --- |
-| `cmd/simple-orchestrator` | CLI (`delegate`, `status`, `ack`, `finish`, `version`) e registro dos provedores em `buildEngine`. |
+| `cmd/simple-orchestrator` | CLI (`delegate`, `collect`, `status`, `ack`, `finish`, `update`, `version`) e registro dos provedores em `buildEngine`. |
 | `internal/protocol` | Contrato: comandos, eventos, provedores, perfis e `ResolveModelAndEffort`. |
 | `internal/store` | Diário e outbox persistidos em `%LOCALAPPDATA%\SimpleOrchestrator`. |
 | `internal/runtime` | Motor: executa o worker, grava o evento antes de entregar e controla o ciclo de vida. Define a interface `WorkerRunner`. |
 | `internal/monitor` | Log legível por tentativa (`live.log`) e terminal de acompanhamento; `FormatLine` traduz eventos de cada CLI. |
 | `internal/providers/codex` | Worker Codex e as peças compartilhadas de janela: `DefaultNativeLauncher` e `ResolveNodeCLI`. |
 | `internal/providers/antigravity` | Worker Antigravity (sem tela e interativo). |
+| `internal/providers/claude` | Worker Claude Code (sem tela e interativo). |
 | `internal/providers/copilot` | Worker GitHub Copilot (experimental): bom exemplo completo dos dois modos. |
 | `skills/simple-orchestrator` | Skill que os hosts usam para delegar. |
 | `.specs/`, `docs/validation/` | Requisitos (R01–R16), decisões e evidências de ensaios reais. |
@@ -50,7 +51,7 @@ Elas vêm da spec (`.specs/features/local-agent-bridge/spec.md`) e são verifica
 3. **Zero inferência na espera (R06).** Espere pelo processo, por arquivos ou por eventos. Nunca chame modelos para "ver como está".
 4. **Uso de tokens honesto (R12).** Só informe `Usage` quando o valor for desta tarefa. Contadores acumulados por sessão não servem para sessões retomadas.
 5. **Sessões explícitas.** Retorne o ID real da sessão do worker em `WorkerSessionID`. Nunca use "a última conversa".
-6. **Uma conversa, um processo.** Ao continuar um chat existente, verifique antes se ele está aberto em outro app ou janela, e recuse com uma instrução clara. O Codex trava a conversa (`~/.codex/thread-writer-locks/<id>.lock`), enquanto o `agy` só avisa e deixa as duas instâncias sobrescreverem o histórico.
+6. **Uma conversa, um processo.** Ao continuar um chat existente, verifique antes se ele está aberto em outro app ou janela, e recuse com uma instrução clara. O Codex trava a conversa (`~/.codex/thread-writer-locks/<id>.lock`), o Claude Code registra o PID ativo em `~/.claude/sessions/*.json`, enquanto o `agy` só avisa e deixa as duas instâncias sobrescreverem o histórico.
 
 ### Contrato do `WorkerResult`
 
@@ -78,6 +79,7 @@ Exemplos dos sinais já usados:
 | --- | --- |
 | Codex | `task_complete` no `~/.codex/sessions/**/rollout-*.jsonl` |
 | Antigravity | `CASCADE_RUN_STATUS_IDLE` e `not_fully_idle = 0` no `conversation_summaries.db`, mais uma resposta final sem tool calls no `transcript.jsonl` |
+| Claude Code | `type: "assistant"` com `message.stop_reason == "end_turn"`, sem blocos `tool_use` e texto não vazio no `~/.claude/projects/<projeto>/<id>.jsonl` |
 | Copilot | `assistant.turn_end` depois de um `assistant.message` sem `toolRequests` no `~/.copilot/session-state/<id>/events.jsonl` |
 
 ### 2. Implemente `internal/providers/<provedor>`

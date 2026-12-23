@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -111,5 +112,28 @@ func TestStore_RecordBeforeSend_DeduplicationAndRecovery(t *testing.T) {
 	recEntry := recovered.Outbox[entry1.DedupeKey]
 	if recEntry == nil || recEntry.DeliveryState != protocol.DeliveryUnknown {
 		t.Fatalf("expected ambiguous in-flight delivery marked DeliveryUnknown, got %+v", recEntry)
+	}
+}
+
+func TestDefaultBaseDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		dir := t.TempDir()
+		t.Setenv("LOCALAPPDATA", dir)
+		got, err := DefaultBaseDir()
+		if err != nil {
+			t.Fatalf("DefaultBaseDir() error = %v", err)
+		}
+		want := filepath.Join(dir, "SimpleOrchestrator")
+		if got != want {
+			t.Fatalf("DefaultBaseDir() = %q, want %q", got, want)
+		}
+		return
+	}
+	got, err := DefaultBaseDir()
+	if err != nil {
+		t.Fatalf("DefaultBaseDir() error = %v", err)
+	}
+	if got == "" || filepath.Base(got) != "SimpleOrchestrator" {
+		t.Fatalf("DefaultBaseDir() = %q, want non-empty path ending in SimpleOrchestrator", got)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -41,15 +42,26 @@ type Store struct {
 }
 
 func DefaultBaseDir() (string, error) {
-	localAppData := os.Getenv("LOCALAPPDATA")
-	if strings.TrimSpace(localAppData) == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
+	if runtime.GOOS == "windows" {
+		localAppData := os.Getenv("LOCALAPPDATA")
+		if strings.TrimSpace(localAppData) == "" {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return "", err
+			}
+			localAppData = filepath.Join(home, "AppData", "Local")
 		}
-		localAppData = filepath.Join(home, "AppData", "Local")
+		return filepath.Join(localAppData, "SimpleOrchestrator"), nil
 	}
-	return filepath.Join(localAppData, "SimpleOrchestrator"), nil
+	cfgDir, err := os.UserConfigDir()
+	if err != nil || strings.TrimSpace(cfgDir) == "" {
+		home, herr := os.UserHomeDir()
+		if herr != nil {
+			return "", herr
+		}
+		cfgDir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(cfgDir, "SimpleOrchestrator"), nil
 }
 
 func New(baseDir string) (*Store, error) {

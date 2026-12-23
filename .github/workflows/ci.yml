@@ -10,25 +10,41 @@ permissions:
 
 jobs:
   test:
-    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false
-      - name: gofmt
+      - name: gofmt (Windows)
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $files = gofmt -l .
           if ($files) { Write-Error "Arquivos sem gofmt:`n$files"; exit 1 }
+      - name: gofmt (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then echo "Arquivos sem gofmt:"; echo "$files"; exit 1; fi
       - name: go vet
         run: go vet ./...
       - name: go test
         run: go test ./...
       - name: install.ps1 parse
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $errs = $null
           [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/install.ps1", [ref]$null, [ref]$errs)
           if ($errs) { $errs | ForEach-Object { Write-Error $_.Message }; exit 1 }
+      - name: install.sh parse
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash -n install.sh

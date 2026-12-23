@@ -5,18 +5,27 @@ package antigravity
 import (
 	"errors"
 	"os"
+	"syscall"
 )
 
-// tryLock creates the lock file exclusively. The bridge only supports Windows,
-// where the lock also disappears if the process dies (see lock_windows.go).
+// tryLock acquires a non-blocking exclusive flock on path so the kernel
+// releases the lock automatically if the owning process crashes.
 func tryLock(path string) (func(), error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, os.ErrExist) {
-		return nil, errLockBusy
-	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	_ = f.Close()
-	return func() { _ = os.Remove(path) }, nil
+	err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err != nil {
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return nil, errLockBusy
+		}
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+		_ = os.Remove(path)
+	}, nil
 }

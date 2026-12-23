@@ -1,6 +1,6 @@
 # Simple Orchestrator — orientação aos agentes
 
-Ponte local em Go que delega tarefas entre CLIs de agentes (hoje Codex ⇄ Antigravity). Antes de mudar comportamento, leia `.specs/project/STATE.md`, a spec em `.specs/features/local-agent-bridge/` e o guia `CONTRIBUTING.md`.
+Ponte local em Go que delega tarefas entre CLIs de agentes (hoje Codex ⇄ Antigravity ⇄ Claude Code). Antes de mudar comportamento, leia `.specs/project/STATE.md`, a spec em `.specs/features/local-agent-bridge/` e o guia `CONTRIBUTING.md`.
 
 ## Regras do projeto
 

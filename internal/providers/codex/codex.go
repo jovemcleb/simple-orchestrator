@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"time"
@@ -31,22 +31,18 @@ type Adapter struct {
 	ThreadLocked func(sessionID string) bool
 }
 
-// codexThreadLocked reports whether another process (Codex Desktop, the VS Code
-// extension or another Codex window) holds the conversation. Codex keeps an OS
-// lock on thread-writer-locks/<id>.lock while a thread is open, and a second
-// client blocks on "This conversation is open in another app".
-func codexThreadLocked(sessionID string) bool {
-	home := strings.TrimSpace(os.Getenv("CODEX_HOME"))
-	if home == "" {
-		h, _ := os.UserHomeDir()
-		home = filepath.Join(h, ".codex")
+// FindPython returns the preferred Python executable for the current OS.
+func FindPython() string {
+	candidates := []string{"python3", "python"}
+	if goruntime.GOOS == "windows" {
+		candidates = []string{"python", "python3"}
 	}
-	p := filepath.Join(home, "thread-writer-locks", sessionID+".lock")
-	if _, err := os.Stat(p); err != nil {
-		return false
+	for _, name := range candidates {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
 	}
-	_, err := os.ReadFile(p)
-	return err != nil
+	return candidates[0]
 }
 
 func NewAdapter(cliPath string) *Adapter {
@@ -276,7 +272,7 @@ func resolveOrSyncCodexDesktop(ctx context.Context, payload map[string]any) (map
 	if err != nil {
 		return nil, err
 	}
-	proc := exec.CommandContext(ctx, "python", "-c", codexResolveAndSyncPy)
+	proc := exec.CommandContext(ctx, FindPython(), "-c", codexResolveAndSyncPy)
 	proc.Stdin = bytes.NewReader(inBytes)
 	var out, stderr bytes.Buffer
 	proc.Stdout = &out
