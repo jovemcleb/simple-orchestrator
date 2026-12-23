@@ -16,7 +16,7 @@ Você, no chat do Codex:  "delegue ao Antigravity: revise o README e liste 3 mel
 
 Funciona em todas as direções entre **Codex**, **Antigravity** e **Claude Code**.
 
-> **Estado:** Windows validado em ensaios reais com Codex CLI 0.177, Antigravity CLI 1.5.30 e Claude Code 2.1.346. Suporte a **macOS e Linux** implementado (instalador `install.sh`, CI e pacotes de release), ainda pendente de validação real nas CLIs/UIs desses sistemas. Veja [Limitações](#limitações).
+> **Estado:** Windows validado em ensaios reais com Codex CLI 0.177, Antigravity CLI 1.6.3 e Claude Code 2.1.346. Suporte a **macOS e Linux** implementado (instalador `install.sh`, CI e pacotes de release), ainda pendente de validação real nas CLIs/UIs desses sistemas. Veja [Limitações](#limitações).
 
 ## Requisitos
 
@@ -69,7 +69,7 @@ Depois, **reinicie o Codex, o Antigravity e o Claude Code** para eles carregarem
 Num terminal **novo** (para o PATH atualizado valer):
 
 ```powershell
-simple-orchestrator version   # deve mostrar a versão, ex.: simple-orchestrator v0.1.0
+simple-orchestrator version   # deve mostrar a versão, ex.: simple-orchestrator v0.4.0
 codex --version
 agy --version
 ```
