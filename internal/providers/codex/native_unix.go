@@ -63,6 +63,7 @@ func writeUnixLaunchScript(dir string, argv []string) (scriptPath, pidPath strin
 	if strings.TrimSpace(dir) != "" {
 		fmt.Fprintf(&b, "cd %s || exit $?\n", shQuote(dir))
 	}
+	fmt.Fprintf(&b, "[ -f %s ] || exit 0\n", shQuote(pidPath))
 	fmt.Fprintf(&b, "echo \"$$\" > %s\n", shQuote(pidPath))
 
 	quoted := make([]string, len(argv))

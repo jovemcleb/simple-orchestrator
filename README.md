@@ -27,7 +27,6 @@ Funciona em todas as direções entre **Codex**, **Antigravity** e **Claude Code
 | [Codex CLI](https://github.com/openai/codex), logado | Worker e maestra Codex. Instale com `npm install -g @openai/codex` e faça `codex login`. | `codex --version` |
 | Antigravity CLI (`agy`), logada | Worker e maestra Antigravity. Instale o [Google Antigravity](https://antigravity.google), faça login e, se `agy` não estiver no PATH, rode `& "$env:LOCALAPPDATA\agy\bin\agy.exe" install`. | `agy --version` |
 | Claude Code CLI (`claude`), logada *(opcional)* | Worker e maestra Claude Code. Instale o Claude Code e faça login (`claude auth login`). | `claude --version` |
-| [Python 3](https://www.python.org/downloads/) no PATH | A ponte o usa para ler e atualizar os históricos do Codex e do Antigravity. | `python --version` |
 | Windows Terminal (opcional) | Abas em vez do console clássico. | `wt --version` |
 
 Go 1.27+ só é necessário para compilar a partir do código.
@@ -73,7 +72,6 @@ Num terminal **novo** (para o PATH atualizado valer):
 simple-orchestrator version   # deve mostrar a versão, ex.: simple-orchestrator v0.1.0
 codex --version
 agy --version
-python --version
 ```
 
 Se tudo responder, faça o primeiro uso abaixo com uma tarefa pequena. Se o worker responder e o resultado voltar ao chat, está funcionando.
@@ -158,7 +156,7 @@ Principais opções do `delegate` (veja todas com `simple-orchestrator delegate 
 | `--workspace` | Pasta do projeto onde o worker trabalha. |
 | `--target`, `--change`, `--constraints`, `--acceptance`, `--prompt` | A tarefa: alvo, objetivo, limites, critério de aceite e instruções extras. |
 | `--model`, `--effort` | Modelo e esforço do worker. Padrões: Codex `gpt-6.1-sol`/`low`; Antigravity `gemini-helium-medium`/`medium`; Claude `sonnet`/`medium`. No Antigravity, `"orchestrator neon"` e `"orchestrator carbon"` aceitam `low`, `medium` ou `high` (padrão `high`), aplicado ao planner e ao executor (Helium). |
-| `--read-only` | Codex em sandbox somente leitura. |
+| `--read-only` | Ativa modo somente leitura no worker (Codex: `--sandbox read-only`; Antigravity: `--mode plan --sandbox`; Claude: `--permission-mode plan`). |
 | `--worker-session` ou `--worker-project` + `--worker-chat` | Continua um chat existente do worker em vez de criar um novo. |
 | `--worker-chat-title` | Título do chat novo. |
 | `--timeout` | Limite em segundos (padrão: sem limite; espera o fim do turno). |
@@ -182,7 +180,7 @@ O retorno não é automático: é você quem avisa o chat. No Antigravity isso n
 
 É importante saber antes de usar:
 
-- **Workers sem confirmação por comando.** O Codex roda com `--ask-for-approval never`, o Antigravity com `--dangerously-skip-permissions` e o Claude com `--permission-mode bypassPermissions` (ou `plan` com `--read-only`). Use em projetos confiáveis e peça limites claros (por exemplo, "somente leitura").
+- **Workers sem confirmação por comando.** O Codex roda com `--ask-for-approval never`, o Antigravity com `--dangerously-skip-permissions` (ou `--mode plan --sandbox` com `--read-only`) e o Claude com `--permission-mode bypassPermissions` (ou `plan` com `--read-only`). Use em projetos confiáveis e peça limites claros (por exemplo, "somente leitura").
 - **Históricos dos apps.** Para o chat delegado aparecer no Codex e no Antigravity, a ponte atualiza os arquivos locais deles (`~/.codex/state_5.sqlite` e `session_index.jsonl`; `~/.gemini/antigravity*/conversation_summaries.db`). Esses formatos não são públicos e podem mudar em atualizações dos apps.
 - **MCPs do Antigravity (só nos modos sem tela: `--watch-native=false` ou `--no-watch`).** Para o `agy` sem tela não travar, a ponte esvazia temporariamente `mcpServers` em `~/.gemini/config/mcp_config.json` e restaura os bytes originais no fim, conferindo o SHA-256. Durante essa janela, novos `agy` iniciam sem MCPs. A configuração original fica guardada ao lado, em `mcp_config.json.myo-backup`; se a ponte for interrompida no meio, a próxima delegação ao Antigravity a recupera sozinha.
 - **Janelas.** Com o Windows Terminal instalado, o worker abre numa janela nova com o perfil **Windows PowerShell** e um título fixo (`Simple Orchestrator · agy`, `· codex` ou `· claude`). Para voltar ao console clássico, defina `SIMPLE_ORCHESTRATOR_CONSOLE=classic`. Sem o Windows Terminal, a ponte tenta criar a janela fora do grupo de processos de quem chamou (direto ou via WMI), para ela continuar aberta depois que o comando termina. Se o Windows não permitir nenhum dos dois, a janela abre mesmo assim, mas fecha quando o comando da maestra terminar.
@@ -202,7 +200,6 @@ O retorno não é automático: é você quem avisa o chat. No Antigravity isso n
 | O chat delegado não aparece no Codex Desktop | O Desktop mantém a lista em memória; recarregue ou reinicie o app. |
 | `--model gemini-3.8-flash-high conflicts with --effort` | No `agy -p`, esse modelo só aceita `--effort high`. |
 | A skill não aparece no host | Reinicie o app depois de instalar. Se o host usar outra pasta de skills, copie `skills/simple-orchestrator` para ela. |
-| `python` não encontrado | Instale o Python 3 e deixe-o no PATH. |
 | Quero ver o que aconteceu | Abra o log em `%LOCALAPPDATA%\SimpleOrchestrator\live\<run_id>\`. |
 
 ## Limitações

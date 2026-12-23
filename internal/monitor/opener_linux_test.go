@@ -19,6 +19,7 @@ func TestLinuxTermArgs(t *testing.T) {
 		{"/usr/bin/konsole", []string{"--title", "T", "-e", "sh", "-c", "tail -n +1 -f /tmp/x.live.log"}},
 		{"/usr/bin/kitty", []string{"--title", "T", "sh", "-c", "tail -n +1 -f /tmp/x.live.log"}},
 		{"/usr/bin/alacritty", []string{"--title", "T", "-e", "sh", "-c", "tail -n +1 -f /tmp/x.live.log"}},
+		{"/usr/bin/wezterm", []string{"start", "--", "sh", "-c", "tail -n +1 -f /tmp/x.live.log"}},
 		{"/usr/bin/xfce4-terminal", []string{"--title=T", "-x", "sh", "-c", "tail -n +1 -f /tmp/x.live.log"}},
 		{"/usr/bin/xterm", []string{"-T", "T", "-e", "sh", "-c", "tail -n +1 -f /tmp/x.live.log"}},
 		{"/usr/bin/x-terminal-emulator", []string{"-e", "sh", "-c", "tail -n +1 -f /tmp/x.live.log"}},

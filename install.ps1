@@ -200,7 +200,6 @@ $agy = Join-Path $env:LOCALAPPDATA 'agy\bin\agy.EXE'
 $checks = @(
     @{ Name = 'Codex CLI (codex)';         Ok = [bool](Get-Command codex -ErrorAction SilentlyContinue); Hint = 'npm install -g @openai/codex  e depois  codex login' },
     @{ Name = 'Antigravity CLI (agy)';     Ok = (Test-Path $agy) -or [bool](Get-Command agy -ErrorAction SilentlyContinue); Hint = 'instale o Google Antigravity (https://antigravity.google), abra-o uma vez e faca login; a CLI fica em %LOCALAPPDATA%\agy\bin\agy.exe' },
-    @{ Name = 'Python 3 (python)';         Ok = [bool](Get-Command python -ErrorAction SilentlyContinue); Hint = 'necessario para ler os historicos do Codex/Antigravity: https://www.python.org/downloads/' },
     @{ Name = 'Node.js (node)';            Ok = [bool](Get-Command node -ErrorAction SilentlyContinue); Hint = 'necessario para o Codex CLI instalado via npm' },
     @{ Name = 'Claude Code CLI (claude)';  Ok = [bool](Get-Command claude -ErrorAction SilentlyContinue); Hint = 'opcional; necessario apenas ao delegar para/de Claude Code' },
     @{ Name = 'Windows Terminal (wt)';     Ok = [bool](Get-Command wt -ErrorAction SilentlyContinue); Hint = 'opcional; sem ele as janelas abrem no console classico' }

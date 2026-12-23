@@ -4,7 +4,7 @@ Obrigado por querer ajudar! Este guia explica como preparar o ambiente, as regra
 
 ## Ambiente
 
-- Windows 10/11, Go 1.27+ e Python 3 no PATH.
+- Windows 10/11, macOS ou Linux e Go 1.27+.
 - Para ensaios reais: as CLIs envolvidas instaladas e logadas.
 
 ```powershell

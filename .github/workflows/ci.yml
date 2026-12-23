@@ -54,9 +54,9 @@ jobs:
         run: |
           set -euo pipefail
           FAKE_HOME=$(mktemp -d)
-          trap 'rm -rf "$FAKE_HOME"' EXIT
+          trap 'chmod -R u+w "$FAKE_HOME" 2>/dev/null || true; rm -rf "$FAKE_HOME"' EXIT
           mkdir -p "$FAKE_HOME/.codex" "$FAKE_HOME/.gemini/antigravity" "$FAKE_HOME/.claude"
-          HOME="$FAKE_HOME" ./install.sh
+          GOPATH="$(go env GOPATH)" GOMODCACHE="$(go env GOMODCACHE)" HOME="$FAKE_HOME" ./install.sh
           HOME="$FAKE_HOME" "$FAKE_HOME/.local/bin/simple-orchestrator" version
           test -f "$FAKE_HOME/.codex/skills/simple-orchestrator/SKILL.md"
           test -f "$FAKE_HOME/.gemini/antigravity/skills/simple-orchestrator/SKILL.md"

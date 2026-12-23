@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -18,22 +17,6 @@ import (
 	"github.com/jovemcleb/simple-orchestrator/internal/providers/codex"
 	"github.com/jovemcleb/simple-orchestrator/internal/runtime"
 )
-
-// querySummaryDBPy reads only the single row from conversation_summaries.db.
-// Transcript parsing runs in pure Go to avoid spawning Python on every poll tick.
-const querySummaryDBPy = `
-import sqlite3, json, sys
-req = json.loads(sys.stdin.read())
-out = {"status": "", "not_fully_idle": True, "killed": False}
-try:
-    c = sqlite3.connect(f"file:{req['db']}?mode=ro", uri=True, timeout=2)
-    r = c.execute("SELECT status, not_fully_idle, killed FROM conversation_summaries WHERE conversation_id = ?", (req["cid"],)).fetchone()
-    if r:
-        out["status"], out["not_fully_idle"], out["killed"] = r[0], bool(r[1]), bool(r[2])
-except Exception:
-    pass
-print(json.dumps(out))
-`
 
 type agyStep struct {
 	Type            string `json:"type"`
@@ -164,32 +147,6 @@ func hasCandidateFinalOrError(steps []agyStep) bool {
 	return false
 }
 
-func querySummaryStatusPy(ctx context.Context, dbPath, cid string) (status string, notFullyIdle, killed bool) {
-	if cid == "" || dbPath == "" {
-		return "", true, false
-	}
-	if _, err := os.Stat(dbPath); err != nil {
-		return "", true, false
-	}
-	in, _ := json.Marshal(map[string]string{"db": dbPath, "cid": cid})
-	c := exec.CommandContext(ctx, codex.FindPython(), "-c", querySummaryDBPy)
-	c.Stdin = strings.NewReader(string(in))
-	c.Env = append(c.Environ(), "PYTHONIOENCODING=utf-8")
-	out, err := c.Output()
-	if err != nil {
-		return "", true, false
-	}
-	var res struct {
-		Status       string `json:"status"`
-		NotFullyIdle bool   `json:"not_fully_idle"`
-		Killed       bool   `json:"killed"`
-	}
-	if json.Unmarshal(out, &res) != nil {
-		return "", true, false
-	}
-	return res.Status, res.NotFullyIdle, res.Killed
-}
-
 func newDefaultTurnProbe() TurnProbe {
 	var (
 		lastSQLAt   time.Time
@@ -220,7 +177,7 @@ func newDefaultTurnProbe() TurnProbe {
 		needSQL := hasCandidateFinalOrError(steps) || cid != lastSQLCID || time.Since(lastSQLAt) >= 5*time.Second
 		if needSQL {
 			dbPath := filepath.Join(base, "conversation_summaries.db")
-			lastStatus, lastNotIdle, lastKilled = querySummaryStatusPy(ctx, dbPath, cid)
+			lastStatus, lastNotIdle, lastKilled = querySummaryStatus(ctx, dbPath, cid)
 			lastSQLAt = time.Now()
 			lastSQLCID = cid
 		}
@@ -253,7 +210,7 @@ func pythonTurnProbeWithBase(ctx context.Context, base, nonce string, since time
 		return out, nil
 	}
 	dbPath := filepath.Join(base, "conversation_summaries.db")
-	out.Status, out.NotFullyIdle, out.Killed = querySummaryStatusPy(ctx, dbPath, cid)
+	out.Status, out.NotFullyIdle, out.Killed = querySummaryStatus(ctx, dbPath, cid)
 	return out, nil
 }
 
@@ -359,7 +316,12 @@ func findDisallowedModel(requestedModel, requestedEffort string, steps []agyStep
 // buildInteractiveArgs mirrors BuildArgs for `agy -i`: same mode, permissions,
 // conversation, project, per-session settings, model and effort, without the stream-json print flags.
 func (a *Adapter) buildInteractiveArgs(cmd protocol.CommandEnvelope, prompt string) []string {
-	args := []string{"--mode", "auto", "--dangerously-skip-permissions"}
+	var args []string
+	if cmd.Profile.ReadOnly {
+		args = []string{"--mode", "plan", "--sandbox"}
+	} else {
+		args = []string{"--mode", "auto", "--dangerously-skip-permissions"}
+	}
 	if sid := strings.TrimSpace(cmd.WorkerSessionID); sid != "" {
 		args = append(args, "--conversation", sid)
 	}
