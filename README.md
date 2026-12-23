@@ -16,13 +16,13 @@ Você, no chat do Codex:  "delegue ao Antigravity: revise o README e liste 3 mel
 
 Funciona em todas as direções entre **Codex**, **Antigravity** e **Claude Code**.
 
-> **Estado:** Windows apenas. Validado com Codex CLI 0.177, Antigravity CLI 1.5.30 e Claude Code 2.1.346. Veja [Limitações](#limitações).
+> **Estado:** Windows validado em ensaios reais com Codex CLI 0.177, Antigravity CLI 1.5.30 e Claude Code 2.1.346. Suporte a **macOS e Linux** implementado (instalador `install.sh`, CI e pacotes de release), ainda pendente de validação real nas CLIs/UIs desses sistemas. Veja [Limitações](#limitações).
 
 ## Requisitos
 
 | Requisito | Para quê | Como conferir |
 | --- | --- | --- |
-| Windows 10 ou 11 | A ponte usa APIs do Windows para abrir as janelas. | — |
+| Windows 10/11, macOS ou Linux | No Windows usa APIs nativas; no macOS usa `Terminal.app`/iTerm2 (`osascript`); no Linux usa o emulador de terminal disponível (ou `--no-watch` sem GUI). | — |
 | [Node.js](https://nodejs.org/) (com npm) | O Codex CLI é instalado pelo npm. | `node --version` |
 | [Codex CLI](https://github.com/openai/codex), logado | Worker e maestra Codex. Instale com `npm install -g @openai/codex` e faça `codex login`. | `codex --version` |
 | Antigravity CLI (`agy`), logada | Worker e maestra Antigravity. Instale o [Google Antigravity](https://antigravity.google), faça login e, se `agy` não estiver no PATH, rode `& "$env:LOCALAPPDATA\agy\bin\agy.exe" install`. | `agy --version` |
@@ -49,6 +49,14 @@ git clone https://github.com/jovemcleb/simple-orchestrator
 cd simple-orchestrator
 .\install.ps1
 ```
+
+**macOS e Linux** (um comando, baixa a última release):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/jovemcleb/simple-orchestrator/main/install.sh | bash
+```
+
+Ou, a partir de um clone ou pacote extraído, rode `./install.sh` (instala em `~/.local/bin` e copia a skill para os hosts existentes).
 
 O instalador:
 1. coloca `simple-orchestrator.exe` em `%LOCALAPPDATA%\Programs\simple-orchestrator` e adiciona essa pasta ao seu PATH;
@@ -134,7 +142,7 @@ Em todos os modos, o log legível fica em `%LOCALAPPDATA%\SimpleOrchestrator\liv
 | Comando | Para que serve |
 | --- | --- |
 | `delegate` | Inicia (ou reaproveita) uma execução, roda o worker e devolve o resultado em JSON. Com `--detach`, roda em segundo plano e responde na hora. |
-| `collect --run-key <k> --task-id <t> --attempt-id <a>` | Lê o resultado de um `delegate --detach`. Código `3` enquanto o worker ainda trabalha. |
+| `collect --run-key <k> --task-id <t> --attempt-id <a> [--summary-only]` | Lê o resultado de um `delegate --detach`. Código `3` enquanto o worker ainda trabalha. Com `--summary-only`, imprime só o texto final limpo (útil para respostas grandes). |
 | `status --run-id <id> [--recover]` | Mostra o estado salvo de uma execução e recupera após interrupção. Se você só tem o `--run-key`, o `run_id` correspondente está em `%LOCALAPPDATA%\SimpleOrchestrator\run_keys.json`. |
 | `ack --run-id <id> --task-id <t> --attempt-id <a>` | Confirma que a maestra processou o resultado (ou use `--auto-ack` no `delegate`). |
 | `finish --run-id <id>` | Encerra a execução depois que todas as entregas foram confirmadas. |
@@ -211,6 +219,8 @@ O retorno não é automático: é você quem avisa o chat. No Antigravity isso n
 ```
 
 Ou, numa pasta com o `install.ps1`: `.\install.ps1 -Uninstall`. Adicione `-Purge` para apagar também o estado em `%LOCALAPPDATA%\SimpleOrchestrator`.
+
+No **macOS e Linux**: `./install.sh --uninstall` (adicione `--purge` para apagar também o estado salvo).
 
 ## Contribuir
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -119,8 +120,12 @@ func TestAdapter_RunTask_PropagatesRestoreError(t *testing.T) {
 		t.Fatalf("WriteFile error = %v", err)
 	}
 
-	// Fake CLI using cmd.exe /c echo to output a valid stream-json result, while AfterIsolateHook replaces cfgPath with a directory so restore() fails.
-	adapter := NewAdapter("cmd.exe", cfgPath, true)
+	// Fake CLI exits quickly while AfterIsolateHook replaces cfgPath with a directory so restore() fails.
+	fakeCLI := "cmd.exe"
+	if runtime.GOOS != "windows" {
+		fakeCLI = "sh"
+	}
+	adapter := NewAdapter(fakeCLI, cfgPath, true)
 	adapter.AfterIsolateHook = func(p string) {
 		_ = os.Remove(p)
 		_ = os.MkdirAll(filepath.Join(p, "blocking-subdir"), 0o755)

@@ -11,6 +11,7 @@ import (
 func startDetachedProcess(exe string, args []string, dir string) (int, string, error) {
 	c := exec.Command(exe, args...)
 	c.Dir = dir
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := c.Start(); err != nil {
 		return 0, "", err
 	}
@@ -29,5 +30,3 @@ func isProcessAlive(pid int) bool {
 	}
 	return p.Signal(syscall.Signal(0)) == nil
 }
-
-func showNotification(title, body string) error { return nil }

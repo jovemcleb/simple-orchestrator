@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"time"
 
@@ -51,6 +52,19 @@ func ResolveNodeCLI(cli string, entry ...string) ([]string, error) {
 		}
 		return []string{node, js}, nil
 	case filepath.Ext(cli) == "":
+		if goruntime.GOOS != "windows" {
+			if strings.ContainsRune(cli, '/') || strings.ContainsRune(cli, filepath.Separator) {
+				return []string{cli}, nil
+			}
+			if _, err := os.Stat(cli); err == nil {
+				return []string{cli}, nil
+			}
+			p, err := exec.LookPath(cli)
+			if err != nil {
+				return nil, fmt.Errorf("modo interativo: %q não encontrado no PATH", cli)
+			}
+			return []string{p}, nil
+		}
 		p, err := exec.LookPath(cli)
 		if err != nil {
 			return nil, fmt.Errorf("modo interativo: %q não encontrado no PATH", cli)
@@ -59,6 +73,19 @@ func ResolveNodeCLI(cli string, entry ...string) ([]string, error) {
 			return nil, fmt.Errorf("modo interativo: não sei executar %q", p)
 		}
 		return ResolveNodeCLI(p, entry...)
+	}
+	if goruntime.GOOS != "windows" {
+		if strings.ContainsRune(cli, '/') || strings.ContainsRune(cli, filepath.Separator) {
+			return []string{cli}, nil
+		}
+		if _, err := os.Stat(cli); err == nil {
+			return []string{cli}, nil
+		}
+		p, err := exec.LookPath(cli)
+		if err != nil {
+			return nil, fmt.Errorf("modo interativo: %q não encontrado no PATH", cli)
+		}
+		return []string{p}, nil
 	}
 	return nil, fmt.Errorf("modo interativo: não sei executar %q", cli)
 }

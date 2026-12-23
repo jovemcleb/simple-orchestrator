@@ -2,7 +2,7 @@
 
 Cada marco termina com uma demonstração observável.
 
-**Status em 23/10/2026:** M0–M2 concluídos. M3 parcial: Antigravity como maestra comprovado; adaptador Copilot implementado como experimental (não validado por falta de acesso a modelos explícitos na CLI); Claude pendente. Primeira versão pública (v0.1) cobre apenas o par Codex ⇄ Antigravity.
+**Status em 23/12/2026:** M0–M2 concluídos. M3 quase concluído: Codex, Antigravity e Claude Code validados como maestra e worker; adaptador Copilot implementado como experimental (não validado por falta de acesso a modelos explícitos na CLI). Validação visual nas UIs e matriz final (M4/T12) pendentes.
 
 | Marco | Entrega | Critério para avançar |
 | --- | --- | --- |

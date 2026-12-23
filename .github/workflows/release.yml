@@ -8,8 +8,12 @@ permissions:
   contents: write
 
 jobs:
-  release:
-    runs-on: windows-latest
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -20,18 +24,56 @@ jobs:
         run: |
           go vet ./...
           go test ./...
-      - name: Build
-        shell: pwsh
+
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build multiplataforma
+        shell: bash
         run: |
-          $tag = "${{ github.ref_name }}"
-          New-Item -ItemType Directory dist/pkg/skills -Force | Out-Null
-          go build -trimpath -ldflags "-s -w -X main.version=$tag" -o dist/pkg/simple-orchestrator.exe ./cmd/simple-orchestrator
-          Copy-Item skills/simple-orchestrator dist/pkg/skills/simple-orchestrator -Recurse
-          Copy-Item install.ps1, README.md, LICENSE dist/pkg/
-          Compress-Archive -Path dist/pkg/* -DestinationPath dist/simple-orchestrator-windows-amd64.zip
-          (Get-FileHash dist/simple-orchestrator-windows-amd64.zip -Algorithm SHA256).Hash.ToLower() + "  simple-orchestrator-windows-amd64.zip" | Set-Content dist/SHA256SUMS.txt
+          set -euo pipefail
+          TAG="${{ github.ref_name }}"
+          mkdir -p dist
+
+          # Windows amd64 (.zip)
+          rm -rf dist/pkg && mkdir -p dist/pkg/skills
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.version=${TAG}" -o dist/pkg/simple-orchestrator.exe ./cmd/simple-orchestrator
+          cp -R skills/simple-orchestrator dist/pkg/skills/simple-orchestrator
+          cp install.ps1 README.md LICENSE dist/pkg/
+          (cd dist/pkg && zip -r ../simple-orchestrator-windows-amd64.zip .)
+
+          # macOS e Linux (.tar.gz)
+          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
+            GOOS="${target%/*}"
+            GOARCH="${target#*/}"
+            ARCHIVE="simple-orchestrator-${GOOS}-${GOARCH}.tar.gz"
+            rm -rf dist/pkg && mkdir -p dist/pkg/skills
+            CGO_ENABLED=0 GOOS="${GOOS}" GOARCH="${GOARCH}" go build -trimpath -ldflags "-s -w -X main.version=${TAG}" -o dist/pkg/simple-orchestrator ./cmd/simple-orchestrator
+            chmod 755 dist/pkg/simple-orchestrator
+            cp -R skills/simple-orchestrator dist/pkg/skills/simple-orchestrator
+            cp install.sh README.md LICENSE dist/pkg/
+            chmod 755 dist/pkg/install.sh
+            tar -czf "dist/${ARCHIVE}" -C dist/pkg .
+          done
+
+          rm -rf dist/pkg
+          (cd dist && sha256sum simple-orchestrator-* > SHA256SUMS.txt)
       - name: Publicar release
-        shell: pwsh
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/simple-orchestrator-windows-amd64.zip dist/SHA256SUMS.txt --title "${{ github.ref_name }}" --generate-notes
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            dist/simple-orchestrator-windows-amd64.zip \
+            dist/simple-orchestrator-darwin-arm64.tar.gz \
+            dist/simple-orchestrator-darwin-amd64.tar.gz \
+            dist/simple-orchestrator-linux-amd64.tar.gz \
+            dist/simple-orchestrator-linux-arm64.tar.gz \
+            dist/SHA256SUMS.txt \
+            --title "${{ github.ref_name }}" --generate-notes
