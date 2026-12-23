@@ -149,7 +149,7 @@ Principais opções do `delegate` (veja todas com `simple-orchestrator delegate 
 | `--worker-provider` | Quem executa: `codex`, `antigravity` ou `claude`. |
 | `--workspace` | Pasta do projeto onde o worker trabalha. |
 | `--target`, `--change`, `--constraints`, `--acceptance`, `--prompt` | A tarefa: alvo, objetivo, limites, critério de aceite e instruções extras. |
-| `--model`, `--effort` | Modelo e esforço do worker. Padrões: Codex `gpt-6.1-sol`/`low`; Antigravity `gemini-4-hydrogen-medium`/`medium`; Claude `sonnet`/`medium`. |
+| `--model`, `--effort` | Modelo e esforço do worker. Padrões: Codex `gpt-6.1-sol`/`low`; Antigravity `gemini-helium-medium`/`medium`; Claude `sonnet`/`medium`. No Antigravity, `"orchestrator neon"` e `"orchestrator carbon"` aceitam `low`, `medium` ou `high` (padrão `high`), aplicado ao planner e ao executor (Helium). |
 | `--read-only` | Codex em sandbox somente leitura. |
 | `--worker-session` ou `--worker-project` + `--worker-chat` | Continua um chat existente do worker em vez de criar um novo. |
 | `--worker-chat-title` | Título do chat novo. |
@@ -176,7 +176,7 @@ O retorno não é automático: é você quem avisa o chat. No Antigravity isso n
 
 - **Workers sem confirmação por comando.** O Codex roda com `--ask-for-approval never`, o Antigravity com `--dangerously-skip-permissions` e o Claude com `--permission-mode bypassPermissions` (ou `plan` com `--read-only`). Use em projetos confiáveis e peça limites claros (por exemplo, "somente leitura").
 - **Históricos dos apps.** Para o chat delegado aparecer no Codex e no Antigravity, a ponte atualiza os arquivos locais deles (`~/.codex/state_5.sqlite` e `session_index.jsonl`; `~/.gemini/antigravity*/conversation_summaries.db`). Esses formatos não são públicos e podem mudar em atualizações dos apps.
-- **MCPs do Antigravity (só nos modos sem tela: `--watch-native=false` ou `--no-watch`).** Para o `agy` sem tela não travar, a ponte esvazia temporariamente `mcpServers` em `~/.gemini/config/mcp_config.json` e restaura os bytes originais no fim, conferindo o SHA-256. Durante essa janela, novos `agy` iniciam sem MCPs.
+- **MCPs do Antigravity (só nos modos sem tela: `--watch-native=false` ou `--no-watch`).** Para o `agy` sem tela não travar, a ponte esvazia temporariamente `mcpServers` em `~/.gemini/config/mcp_config.json` e restaura os bytes originais no fim, conferindo o SHA-256. Durante essa janela, novos `agy` iniciam sem MCPs. A configuração original fica guardada ao lado, em `mcp_config.json.myo-backup`; se a ponte for interrompida no meio, a próxima delegação ao Antigravity a recupera sozinha.
 - **Janelas.** Com o Windows Terminal instalado, o worker abre numa janela nova com o perfil **Windows PowerShell** e um título fixo (`Simple Orchestrator · agy`, `· codex` ou `· claude`). Para voltar ao console clássico, defina `SIMPLE_ORCHESTRATOR_CONSOLE=classic`. Sem o Windows Terminal, a ponte tenta criar a janela fora do grupo de processos de quem chamou (direto ou via WMI), para ela continuar aberta depois que o comando termina. Se o Windows não permitir nenhum dos dois, a janela abre mesmo assim, mas fecha quando o comando da maestra terminar.
 - **Estado.** Diário, outbox e logs ficam em `%LOCALAPPDATA%\SimpleOrchestrator`.
 

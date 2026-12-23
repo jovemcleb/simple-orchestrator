@@ -39,19 +39,19 @@ func TestResolveModelAndEffort(t *testing.T) {
 		wantEffort string
 	}{
 		{
-			name:       "antigravity default resolves to gemini-4-hydrogen-medium and medium",
+			name:       "antigravity default resolves to gemini-helium-medium and medium",
 			provider:   ProviderAntigravity,
 			model:      "default",
 			effort:     "",
-			wantModel:  "gemini-4-hydrogen-medium",
+			wantModel:  "gemini-helium-medium",
 			wantEffort: "medium",
 		},
 		{
-			name:       "antigravity empty model resolves to gemini-4-hydrogen with requested effort",
+			name:       "antigravity empty model resolves to gemini-helium with requested effort",
 			provider:   ProviderAntigravity,
 			model:      "",
 			effort:     "low",
-			wantModel:  "gemini-4-hydrogen-low",
+			wantModel:  "gemini-helium-low",
 			wantEffort: "low",
 		},
 		{
@@ -63,12 +63,12 @@ func TestResolveModelAndEffort(t *testing.T) {
 			wantEffort: "high",
 		},
 		{
-			name:       "antigravity orchestrator neon strips effort",
+			name:       "antigravity orchestrator neon keeps effort",
 			provider:   ProviderAntigravity,
 			model:      "gemini-pro-orchestrator-neon",
 			effort:     "medium",
 			wantModel:  "gemini-pro-orchestrator-neon",
-			wantEffort: "",
+			wantEffort: "medium",
 		},
 		{
 			name:       "antigravity alias Orchestrator (Neon)",
@@ -76,7 +76,7 @@ func TestResolveModelAndEffort(t *testing.T) {
 			model:      "Orchestrator (Neon)",
 			effort:     "medium",
 			wantModel:  "gemini-pro-orchestrator-neon",
-			wantEffort: "",
+			wantEffort: "medium",
 		},
 		{
 			name:       "antigravity alias Orchestrator (Argon)",
@@ -108,6 +108,86 @@ func TestResolveModelAndEffort(t *testing.T) {
 			model:      "Gemini 4 Neon",
 			effort:     "medium",
 			wantModel:  "gemini-4-neon-medium",
+			wantEffort: "medium",
+		},
+		{
+			name:       "antigravity orchestrator neon defaults to high",
+			provider:   ProviderAntigravity,
+			model:      "orchestrator neon",
+			effort:     "",
+			wantModel:  "gemini-pro-orchestrator-neon",
+			wantEffort: "high",
+		},
+		{
+			name:       "antigravity orchestrator neon with effort suffix",
+			provider:   ProviderAntigravity,
+			model:      "Orchestrator (Neon) (low)",
+			effort:     "",
+			wantModel:  "gemini-pro-orchestrator-neon",
+			wantEffort: "low",
+		},
+		{
+			name:       "antigravity alias Orchestrator (Carbon)",
+			provider:   ProviderAntigravity,
+			model:      "Orchestrator (Carbon)",
+			effort:     "low",
+			wantModel:  "gemini-pro-orchestrator",
+			wantEffort: "low",
+		},
+		{
+			name:       "antigravity orchestrator carbon slug defaults to high",
+			provider:   ProviderAntigravity,
+			model:      "gemini-pro-orchestrator",
+			effort:     "",
+			wantModel:  "gemini-pro-orchestrator",
+			wantEffort: "high",
+		},
+		{
+			name:       "antigravity orchestrator argon keeps dropping effort",
+			provider:   ProviderAntigravity,
+			model:      "orchestrator argon",
+			effort:     "low",
+			wantModel:  "gemini-pro-orchestrator-g1-pro",
+			wantEffort: "",
+		},
+		{
+			name:       "antigravity alias helium",
+			provider:   ProviderAntigravity,
+			model:      "helium",
+			effort:     "high",
+			wantModel:  "gemini-helium-high",
+			wantEffort: "high",
+		},
+		{
+			name:       "antigravity helium defaults to medium",
+			provider:   ProviderAntigravity,
+			model:      "Gemini Helium",
+			effort:     "",
+			wantModel:  "gemini-helium-medium",
+			wantEffort: "medium",
+		},
+		{
+			name:       "antigravity helium slug follows explicit effort",
+			provider:   ProviderAntigravity,
+			model:      "gemini-helium-high",
+			effort:     "low",
+			wantModel:  "gemini-helium-low",
+			wantEffort: "low",
+		},
+		{
+			name:       "antigravity alias carbon",
+			provider:   ProviderAntigravity,
+			model:      "Gemini Carbon",
+			effort:     "low",
+			wantModel:  "gemini-4-carbon-low",
+			wantEffort: "low",
+		},
+		{
+			name:       "antigravity hydrogen stays available by name",
+			provider:   ProviderAntigravity,
+			model:      "hydrogen",
+			effort:     "",
+			wantModel:  "gemini-4-hydrogen-medium",
 			wantEffort: "medium",
 		},
 		{
@@ -182,6 +262,52 @@ func TestResolveModelAndEffort(t *testing.T) {
 			if gotModel != tt.wantModel || gotEffort != tt.wantEffort {
 				t.Fatalf("ResolveModelAndEffort(%q, %q, %q) = (%q, %q), want (%q, %q)",
 					tt.provider, tt.model, tt.effort, gotModel, gotEffort, tt.wantModel, tt.wantEffort)
+			}
+			// NormalizeModels e o adaptador resolvem em sequência: a segunda passada não pode mudar nada.
+			if m, e := ResolveModelAndEffort(tt.provider, gotModel, gotEffort); m != gotModel || e != gotEffort {
+				t.Fatalf("second pass = (%q, %q), want (%q, %q)", m, e, gotModel, gotEffort)
+			}
+		})
+	}
+}
+
+func TestCommandEnvelope_Validate_AntigravityEffort(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		model, effort string
+		wantErr       bool
+	}{
+		{"orchestrator neon", "", false},
+		{"orchestrator neon", "low", false},
+		{"orchestrator carbon", "high", false},
+		{"orchestrator neon", "xhigh", true},
+		{"orchestrator carbon", "max", true},
+		{"orchestrator neon", "banana", true},
+		{"carbon", "high", false},
+		{"carbon", "xhigh", true},
+		{"gemini-4-carbon-xhigh", "", true},
+		{"helium", "xhigh", false},
+		{"helium", "max", true},
+		{"helium", "banana", true},
+		{"carbon", "none", true},
+		{"default", "ultra", true},
+		{"neon", "xhigh", false},
+		{"neon", "max", true},
+		{"hydrogen", "xhigh", false},
+		{"hydrogen", "max", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.model+"/"+tt.effort, func(t *testing.T) {
+			t.Parallel()
+			cmd := CommandEnvelope{
+				Action: ActionDelegate, RunKey: "k", TaskID: "t", AttemptID: "a",
+				MaestraProvider: ProviderCodex, MaestraSessionID: "sess-1",
+				WorkerProvider: ProviderAntigravity, Workspace: "C:/w",
+				Profile: Profile{RequestedModel: tt.model, Effort: tt.effort},
+				Spec:    TaskSpec{Target: "x", Acceptance: "y", Prompt: "z"},
+			}
+			if err := cmd.Validate(); (err != nil) != tt.wantErr {
+				t.Fatalf("Validate() err = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
 	}

@@ -344,53 +344,14 @@ func formatObservedModels(models []string) string {
 	return strings.Join(models, " -> ")
 }
 
-func isAntigravityExecutorModel(lowerObs string) bool {
-	return strings.HasPrefix(lowerObs, "gemini-4-hydrogen") ||
-		strings.HasPrefix(lowerObs, "claude-sonnet") ||
-		strings.HasPrefix(lowerObs, "gemini-flash-worker") ||
-		strings.HasPrefix(lowerObs, "gemini-3.8-flash")
-}
-
-func agyModelAllowed(requestedModel, requestedEffort string, stepIndex int, stepModel string, priorModels []string) bool {
-	_ = stepIndex
-	reqModel, _ := protocol.ResolveModelAndEffort(protocol.ProviderAntigravity, requestedModel, requestedEffort)
-	if reqModel == "" || reqModel == "default" || strings.TrimSpace(stepModel) == "" {
-		return true
-	}
-	lowerReq := strings.ToLower(strings.TrimSpace(reqModel))
-	lowerObs := strings.ToLower(strings.TrimSpace(stepModel))
-	if lowerReq == lowerObs || strings.HasPrefix(lowerObs, lowerReq+"-") {
-		return true
-	}
-	switch {
-	case strings.Contains(lowerReq, "orchestrator-neon"):
-		if len(priorModels) == 0 {
-			return strings.HasPrefix(lowerObs, "gemini-4-neon")
-		}
-		if strings.HasPrefix(strings.ToLower(priorModels[0]), "gemini-4-neon") {
-			return strings.HasPrefix(lowerObs, "gemini-4-neon") || isAntigravityExecutorModel(lowerObs)
-		}
-		return false
-	case strings.Contains(lowerReq, "orchestrator-g1-pro"), strings.Contains(lowerReq, "orchestrator-argon"):
-		if len(priorModels) == 0 {
-			return strings.HasPrefix(lowerObs, "gemini-4-argon")
-		}
-		if strings.HasPrefix(strings.ToLower(priorModels[0]), "gemini-4-argon") {
-			return strings.HasPrefix(lowerObs, "gemini-4-argon") || isAntigravityExecutorModel(lowerObs)
-		}
-		return false
-	}
-	return false
-}
-
 func findDisallowedModelList(requestedModel, requestedEffort string, models []string) string {
 	var prior []string
-	for i, m := range models {
+	for _, m := range models {
 		m = strings.TrimSpace(m)
 		if m == "" || m == "unknown" {
 			continue
 		}
-		if !agyModelAllowed(requestedModel, requestedEffort, i, m, prior) {
+		if !agyModelAllowed(requestedModel, requestedEffort, m, prior) {
 			return m
 		}
 		prior = append(prior, m)
@@ -411,7 +372,6 @@ func findDisallowedModel(requestedModel, requestedEffort string, steps []agyStep
 // buildInteractiveArgs mirrors BuildArgs for `agy -i`: same mode, permissions,
 // conversation, project, per-session settings, model and effort, without the stream-json print flags.
 func (a *Adapter) buildInteractiveArgs(cmd protocol.CommandEnvelope, prompt string) []string {
-	model, effort := protocol.ResolveModelAndEffort(protocol.ProviderAntigravity, cmd.Profile.RequestedModel, cmd.Profile.Effort)
 	args := []string{"--mode", "auto", "--dangerously-skip-permissions"}
 	if sid := strings.TrimSpace(cmd.WorkerSessionID); sid != "" {
 		args = append(args, "--conversation", sid)
@@ -419,12 +379,7 @@ func (a *Adapter) buildInteractiveArgs(cmd protocol.CommandEnvelope, prompt stri
 	if p := strings.TrimSpace(cmd.WorkerProject); p != "" {
 		args = append(args, "--project", p)
 	}
-	if model != "" && model != "default" {
-		args = append(args, "--settings", fmt.Sprintf("{\"model\":%q}", model), "--model", model)
-	}
-	if effort != "" {
-		args = append(args, "--effort", effort)
-	}
+	args = append(args, modelArgs(cmd.Profile)...)
 	return append(args, "-i", prompt)
 }
 
@@ -493,7 +448,7 @@ func (a *Adapter) runNative(ctx context.Context, cmd protocol.CommandEnvelope, c
 		}
 		if badModel := findDisallowedModel(cmd.Profile.RequestedModel, cmd.Profile.Effort, s.Steps); badModel != "" {
 			mismatchedModel = badModel
-			return true, fmt.Sprintf("o Antigravity iniciou com o modelo %q, diferente do solicitado (%s); janela encerrada para evitar substituição silenciosa (R04)", badModel, cmd.Profile.RequestedModel)
+			return true, fmt.Sprintf("o Antigravity iniciou com o modelo %q, diferente do solicitado (%s); janela encerrada para evitar substituição silenciosa (R04)", badModel, describeRequest(cmd.Profile))
 		}
 		done, f, failure := turnOutcome(s)
 		final = f
