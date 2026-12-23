@@ -111,4 +111,4 @@ Para consultar ou recuperar uma execução interrompida:
 ## Limites
 
 - Nesta versão, os provedores suportados são **Codex**, **Antigravity** e **Claude Code**. O worker GitHub Copilot é experimental e fica desligado (`--experimental-copilot`).
-- Os workers rodam sem pedir aprovação a cada comando (`--ask-for-approval never` no Codex, `--dangerously-skip-permissions` no Antigravity e `--permission-mode bypassPermissions` no Claude quando não for somente leitura). Use em projetos confiáveis e mantenha `--constraints` restritivo.
+- Os workers rodam sem pedir aprovação a cada comando (`--ask-for-approval never` no Codex, `--dangerously-skip-permissions` no Antigravity e `--permission-mode bypassPermissions` no Claude quando não for somente leitura). Com `--read-only`, o Codex usa `--sandbox read-only`, o Antigravity usa `--mode plan --sandbox` (sem `--dangerously-skip-permissions`) e o Claude usa `--permission-mode plan`. Use em projetos confiáveis e mantenha `--constraints` restritivo.

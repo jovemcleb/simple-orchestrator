@@ -70,11 +70,16 @@ func (a *Adapter) BuildArgs(cmd protocol.CommandEnvelope) []string {
 	args := []string{
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
-		"--mode", "auto",
-		"--dangerously-skip-permissions",
+	}
+	if cmd.Profile.ReadOnly {
+		args = append(args, "--mode", "plan", "--sandbox")
+	} else {
+		args = append(args, "--mode", "auto", "--dangerously-skip-permissions")
+	}
+	args = append(args,
 		"--disable-slash-commands",
 		"--print-timeout", fmt.Sprintf("%ds", timeoutSec),
-	}
+	)
 	if strings.TrimSpace(cmd.WorkerSessionID) != "" {
 		args = append(args, "--conversation", strings.TrimSpace(cmd.WorkerSessionID))
 	}

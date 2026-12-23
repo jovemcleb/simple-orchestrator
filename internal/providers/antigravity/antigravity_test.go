@@ -156,6 +156,45 @@ func TestAdapter_RunTask_PropagatesRestoreError(t *testing.T) {
 	}
 }
 
+func TestBuildArgs_ReadOnlyUsesPlanAndSandbox(t *testing.T) {
+	t.Parallel()
+	a := NewAdapter("agy.EXE", "", false)
+
+	roCmd := protocol.CommandEnvelope{
+		WorkerProvider: protocol.ProviderAntigravity,
+		Profile:        protocol.Profile{ReadOnly: true},
+	}
+	for mode, args := range map[string][]string{
+		"headless":    a.BuildArgs(roCmd),
+		"interactive": a.buildInteractiveArgs(roCmd, "oi"),
+	} {
+		joined := strings.Join(args, " ")
+		if !strings.Contains(joined, "--mode plan") || !slices.Contains(args, "--sandbox") {
+			t.Errorf("%s read-only: expected --mode plan and --sandbox, got %q", mode, args)
+		}
+		if strings.Contains(joined, "--mode auto") || slices.Contains(args, "--dangerously-skip-permissions") {
+			t.Errorf("%s read-only: must omit --mode auto and --dangerously-skip-permissions, got %q", mode, args)
+		}
+	}
+
+	rwCmd := protocol.CommandEnvelope{
+		WorkerProvider: protocol.ProviderAntigravity,
+		Profile:        protocol.Profile{ReadOnly: false},
+	}
+	for mode, args := range map[string][]string{
+		"headless":    a.BuildArgs(rwCmd),
+		"interactive": a.buildInteractiveArgs(rwCmd, "oi"),
+	} {
+		joined := strings.Join(args, " ")
+		if !strings.Contains(joined, "--mode auto") || !slices.Contains(args, "--dangerously-skip-permissions") {
+			t.Errorf("%s read-write: expected --mode auto and --dangerously-skip-permissions, got %q", mode, args)
+		}
+		if strings.Contains(joined, "--mode plan") || slices.Contains(args, "--sandbox") {
+			t.Errorf("%s read-write: must omit --mode plan and --sandbox, got %q", mode, args)
+		}
+	}
+}
+
 func TestParseStreamJSONL(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

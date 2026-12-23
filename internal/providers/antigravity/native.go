@@ -316,7 +316,12 @@ func findDisallowedModel(requestedModel, requestedEffort string, steps []agyStep
 // buildInteractiveArgs mirrors BuildArgs for `agy -i`: same mode, permissions,
 // conversation, project, per-session settings, model and effort, without the stream-json print flags.
 func (a *Adapter) buildInteractiveArgs(cmd protocol.CommandEnvelope, prompt string) []string {
-	args := []string{"--mode", "auto", "--dangerously-skip-permissions"}
+	var args []string
+	if cmd.Profile.ReadOnly {
+		args = []string{"--mode", "plan", "--sandbox"}
+	} else {
+		args = []string{"--mode", "auto", "--dangerously-skip-permissions"}
+	}
 	if sid := strings.TrimSpace(cmd.WorkerSessionID); sid != "" {
 		args = append(args, "--conversation", sid)
 	}
