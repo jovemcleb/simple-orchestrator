@@ -27,7 +27,6 @@ Funciona em todas as direções entre **Codex**, **Antigravity** e **Claude Code
 | [Codex CLI](https://github.com/openai/codex), logado | Worker e maestra Codex. Instale com `npm install -g @openai/codex` e faça `codex login`. | `codex --version` |
 | Antigravity CLI (`agy`), logada | Worker e maestra Antigravity. Instale o [Google Antigravity](https://antigravity.google), faça login e, se `agy` não estiver no PATH, rode `& "$env:LOCALAPPDATA\agy\bin\agy.exe" install`. | `agy --version` |
 | Claude Code CLI (`claude`), logada *(opcional)* | Worker e maestra Claude Code. Instale o Claude Code e faça login (`claude auth login`). | `claude --version` |
-| [Python 3](https://www.python.org/downloads/) no PATH | A ponte o usa para ler e atualizar os históricos do Codex e do Antigravity. | `python --version` |
 | Windows Terminal (opcional) | Abas em vez do console clássico. | `wt --version` |
 
 Go 1.27+ só é necessário para compilar a partir do código.
@@ -73,7 +72,6 @@ Num terminal **novo** (para o PATH atualizado valer):
 simple-orchestrator version   # deve mostrar a versão, ex.: simple-orchestrator v0.1.0
 codex --version
 agy --version
-python --version
 ```
 
 Se tudo responder, faça o primeiro uso abaixo com uma tarefa pequena. Se o worker responder e o resultado voltar ao chat, está funcionando.
@@ -202,7 +200,6 @@ O retorno não é automático: é você quem avisa o chat. No Antigravity isso n
 | O chat delegado não aparece no Codex Desktop | O Desktop mantém a lista em memória; recarregue ou reinicie o app. |
 | `--model gemini-3.8-flash-high conflicts with --effort` | No `agy -p`, esse modelo só aceita `--effort high`. |
 | A skill não aparece no host | Reinicie o app depois de instalar. Se o host usar outra pasta de skills, copie `skills/simple-orchestrator` para ela. |
-| `python` não encontrado | Instale o Python 3 e deixe-o no PATH. |
 | Quero ver o que aconteceu | Abra o log em `%LOCALAPPDATA%\SimpleOrchestrator\live\<run_id>\`. |
 
 ## Limitações
