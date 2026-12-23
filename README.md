@@ -133,7 +133,7 @@ Capture `stdout` e `stderr`.
 | Log traduzido | `--watch-native=false` | Worker sem tela e uma janela somente leitura com os eventos em texto. Fechar essa janela não afeta a tarefa. |
 | Sem janela | `--no-watch` | Worker sem tela e nada abre; use quando ninguém for acompanhar. |
 
-Em todos os modos, o log legível fica em `%LOCALAPPDATA%\SimpleOrchestrator\live\<run_id>\<task_id>-<attempt_id>.live.log`.
+Em todos os modos, o log legível fica em `<estado>/live/<run_id>/<task_id>-<attempt_id>.live.log`, onde `<estado>` é `%LOCALAPPDATA%\SimpleOrchestrator` (Windows), `~/Library/Application Support/SimpleOrchestrator` (macOS) ou `~/.config/SimpleOrchestrator` (Linux).
 
 ## Comandos
 
@@ -183,8 +183,8 @@ O retorno não é automático: é você quem avisa o chat. No Antigravity isso n
 - **Workers sem confirmação por comando.** O Codex roda com `--ask-for-approval never`, o Antigravity com `--dangerously-skip-permissions` (ou `--mode plan --sandbox` com `--read-only`) e o Claude com `--permission-mode bypassPermissions` (ou `plan` com `--read-only`). Use em projetos confiáveis e peça limites claros (por exemplo, "somente leitura").
 - **Históricos dos apps.** Para o chat delegado aparecer no Codex e no Antigravity, a ponte atualiza os arquivos locais deles (`~/.codex/state_5.sqlite` e `session_index.jsonl`; `~/.gemini/antigravity*/conversation_summaries.db`). Esses formatos não são públicos e podem mudar em atualizações dos apps.
 - **MCPs do Antigravity (só nos modos sem tela: `--watch-native=false` ou `--no-watch`).** Para o `agy` sem tela não travar, a ponte esvazia temporariamente `mcpServers` em `~/.gemini/config/mcp_config.json` e restaura os bytes originais no fim, conferindo o SHA-256. Durante essa janela, novos `agy` iniciam sem MCPs. A configuração original fica guardada ao lado, em `mcp_config.json.myo-backup`; se a ponte for interrompida no meio, a próxima delegação ao Antigravity a recupera sozinha.
-- **Janelas.** Com o Windows Terminal instalado, o worker abre numa janela nova com o perfil **Windows PowerShell** e um título fixo (`Simple Orchestrator · agy`, `· codex` ou `· claude`). Para voltar ao console clássico, defina `SIMPLE_ORCHESTRATOR_CONSOLE=classic`. Sem o Windows Terminal, a ponte tenta criar a janela fora do grupo de processos de quem chamou (direto ou via WMI), para ela continuar aberta depois que o comando termina. Se o Windows não permitir nenhum dos dois, a janela abre mesmo assim, mas fecha quando o comando da maestra terminar.
-- **Estado.** Diário, outbox e logs ficam em `%LOCALAPPDATA%\SimpleOrchestrator`.
+- **Janelas.** No Windows, com o Windows Terminal instalado, o worker abre numa janela nova com o perfil **Windows PowerShell** e um título fixo (`Simple Orchestrator · agy`, `· codex` ou `· claude`). Para voltar ao console clássico, defina `SIMPLE_ORCHESTRATOR_CONSOLE=classic`. Sem o Windows Terminal, a ponte tenta criar a janela fora do grupo de processos de quem chamou (direto ou via WMI), para ela continuar aberta depois que o comando termina. Se o Windows não permitir nenhum dos dois, a janela abre mesmo assim, mas fecha quando o comando da maestra terminar. No **macOS**, abre no `Terminal.app` (ou iTerm2 com `SIMPLE_ORCHESTRATOR_TERMINAL=iterm2`). No **Linux**, detecta automaticamente o emulador instalado (`x-terminal-emulator`, `gnome-terminal`, `konsole`, `kitty`, `alacritty`, `wezterm`, `xfce4-terminal`, `xterm`) ou usa `SIMPLE_ORCHESTRATOR_TERMINAL`; sem GUI/SSH, use `--no-watch`.
+- **Estado.** Diário, outbox e logs ficam em `%LOCALAPPDATA%\SimpleOrchestrator` (Windows), `~/Library/Application Support/SimpleOrchestrator` (macOS) ou `~/.config/SimpleOrchestrator` (Linux).
 
 ## Solução de problemas
 
@@ -200,11 +200,11 @@ O retorno não é automático: é você quem avisa o chat. No Antigravity isso n
 | O chat delegado não aparece no Codex Desktop | O Desktop mantém a lista em memória; recarregue ou reinicie o app. |
 | `--model gemini-3.8-flash-high conflicts with --effort` | No `agy -p`, esse modelo só aceita `--effort high`. |
 | A skill não aparece no host | Reinicie o app depois de instalar. Se o host usar outra pasta de skills, copie `skills/simple-orchestrator` para ela. |
-| Quero ver o que aconteceu | Abra o log em `%LOCALAPPDATA%\SimpleOrchestrator\live\<run_id>\`. |
+| Quero ver o que aconteceu | Abra o log em `live/<run_id>/` dentro da pasta de estado (`%LOCALAPPDATA%\SimpleOrchestrator` no Windows, `~/Library/Application Support/SimpleOrchestrator` no macOS ou `~/.config/SimpleOrchestrator` no Linux). |
 
 ## Limitações
 
-- Provedores suportados: **Codex ⇄ Antigravity ⇄ Claude Code**, no Windows.
+- Provedores suportados: **Codex ⇄ Antigravity ⇄ Claude Code**, no Windows (validado em ensaios reais), macOS e Linux (em validação real).
 - A ponte devolve o resultado do **primeiro turno** do worker; perguntas do worker com ida e volta e vários workers em paralelo ainda não existem.
 - O título dado ao chat delegado ainda não é aplicado no índice da IDE do Antigravity.
 - **GitHub Copilot (experimental):** existe um adaptador (`--experimental-copilot`, com `--model` e `--effort` obrigatórios), mas ele só funciona se a CLI do Copilot estiver logada numa conta que libere modelos explícitos. Se a CLI trocar o modelo pedido por outro, a ponte falha em vez de aceitar a troca.
