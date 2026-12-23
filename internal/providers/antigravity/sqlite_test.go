@@ -22,12 +22,17 @@ func TestAntigravitySQLite_PureGo(t *testing.T) {
 		}
 	}
 
+	const (
+		ideTime = "2026-12-23 18:10:01.1234567+00:00"
+		cliTime = "2026-12-23 18:55:52.9840762+00:00"
+	)
 	const schema = `CREATE TABLE conversation_summaries (
 		conversation_id TEXT PRIMARY KEY,
 		title TEXT,
 		workspace_uris TEXT,
 		project_id TEXT,
-		last_modified_time INTEGER,
+		last_modified_time DATETIME,
+		last_user_input_time DATETIME,
 		status TEXT,
 		not_fully_idle INTEGER,
 		killed INTEGER,
@@ -50,14 +55,14 @@ func TestAntigravitySQLite_PureGo(t *testing.T) {
 
 	// Seed IDE db with an existing conversation and CLI db with a new delegated one.
 	if db, err := sql.Open("sqlite", codex.SQLiteDSN(ideDB, false)); err == nil {
-		_, err = db.Exec(`INSERT INTO conversation_summaries VALUES ('conv-ide', 'Revisão Arquitetura', ?, 'proj-123', 100, 'CASCADE_RUN_STATUS_IDLE', 0, 0, '', 'antigravity')`, pathToIDEURI(ws))
+		_, err = db.Exec(`INSERT INTO conversation_summaries VALUES ('conv-ide', 'Revisão Arquitetura', ?, 'proj-123', ?, ?, 'CASCADE_RUN_STATUS_IDLE', 0, 0, '', 'antigravity')`, pathToIDEURI(ws), ideTime, ideTime)
 		_ = db.Close()
 		if err != nil {
 			t.Fatalf("seed ide: %v", err)
 		}
 	}
 	if db, err := sql.Open("sqlite", codex.SQLiteDSN(cliDB, false)); err == nil {
-		_, err = db.Exec(`INSERT INTO conversation_summaries VALUES ('conv-cli', '', ?, 'default-cli-project', 200, 'CASCADE_RUN_STATUS_IDLE', 0, 0, 'cli', 'antigravity-cli')`, pathToIDEURI(ws))
+		_, err = db.Exec(`INSERT INTO conversation_summaries VALUES ('conv-cli', '', ?, 'default-cli-project', ?, ?, 'CASCADE_RUN_STATUS_IDLE', 0, 0, 'cli', 'antigravity-cli')`, pathToIDEURI(ws), cliTime, cliTime)
 		_ = db.Close()
 		if err != nil {
 			t.Fatalf("seed cli: %v", err)
@@ -126,11 +131,34 @@ func TestAntigravitySQLite_PureGo(t *testing.T) {
 		t.Fatalf("reopen ide db: %v", err)
 	}
 	defer db.Close()
-	var title, pid, appDir string
-	if err := db.QueryRow(`SELECT title, project_id, app_data_dir FROM conversation_summaries WHERE conversation_id = 'conv-cli'`).Scan(&title, &pid, &appDir); err != nil {
+	var title, pid, appDir, modTime, inputTime string
+	if err := db.QueryRow(`SELECT title, project_id, app_data_dir, CAST(last_modified_time AS TEXT), CAST(last_user_input_time AS TEXT) FROM conversation_summaries WHERE conversation_id = 'conv-cli'`).Scan(&title, &pid, &appDir, &modTime, &inputTime); err != nil {
 		t.Fatalf("query synced row: %v", err)
 	}
 	if title != "Tarefa Delegada" || pid != "proj-123" || appDir != "antigravity" {
 		t.Fatalf("unexpected synced row: title=%q pid=%q app_data_dir=%q", title, pid, appDir)
+	}
+	if modTime != cliTime || inputTime != cliTime {
+		t.Fatalf("datetime format altered during sync: last_modified_time=%q last_user_input_time=%q, want %q", modTime, inputTime, cliTime)
+	}
+}
+
+func TestPathToIDEURI_EscapesReservedChars(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		seg  string
+		want string
+	}{
+		{"C++", "C%2B%2B"},
+		{"a&b", "a%26b"},
+		{"foo@bar=1", "foo%40bar%3D1"},
+		{"$x:y", "%24x%3Ay"},
+		{"my app", "my%20app"},
+		{"a-b.c_d~e", "a-b.c_d~e"},
+	}
+	for _, tc := range cases {
+		if got := escapeURISegment(tc.seg); got != tc.want {
+			t.Errorf("escapeURISegment(%q) = %q, want %q", tc.seg, got, tc.want)
+		}
 	}
 }
