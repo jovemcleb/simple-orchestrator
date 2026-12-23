@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jovemcleb/simple-orchestrator/internal/protocol"
+	"github.com/jovemcleb/simple-orchestrator/internal/runtime"
 )
 
 type scriptedProbe struct {
@@ -57,6 +59,7 @@ func newHarness(states ...agyTurnState) (*nativeHarness, *scriptedProbe) {
 	h := &nativeHarness{a: NewAdapter(`C:\agy.exe`, "", true)}
 	p := &scriptedProbe{states: states}
 	h.a.NativeWatch = true
+	h.a.MCPConfigPath = "" // nunca tocar na configuração real do usuário
 	h.a.PollInterval = 10 * time.Millisecond
 	h.a.NoFinalGrace = 40 * time.Millisecond
 	h.a.ConversationOpen = func(string) bool { return false }
@@ -258,23 +261,23 @@ func TestRunNative_OrchestratorNeon_RejectsSilentFallbackToHydrogen(t *testing.T
 		t.Fatal("window must be killed immediately when a disallowed model starts")
 	}
 	joined := strings.Join(h.argv, " ")
-	if strings.Contains(joined, "--effort") {
+	if slices.Contains(h.argv, "--effort") {
 		t.Errorf("Orchestrator Neon must omit --effort, got argv: %q", h.argv)
 	}
-	for _, want := range []string{`--settings {"model":"gemini-pro-orchestrator-neon"}`, "--model gemini-pro-orchestrator-neon"} {
+	for _, want := range []string{`"orchestrator":{"planner":"Gemini Neon (Medium)","executor":"Gemini Helium (Medium)"}`, "--model gemini-pro-orchestrator-neon"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("argv missing %q: %q", want, h.argv)
 		}
 	}
 }
 
-func TestRunNative_OrchestratorNeon_AllowsPlannerNeonThenExecutorHydrogen(t *testing.T) {
+func TestRunNative_OrchestratorNeon_AllowsPlannerNeonThenExecutorHelium(t *testing.T) {
 	final := finalStep("MYO_NEON_OK")
-	final.Model = "gemini-4-hydrogen-high"
+	final.Model = "gemini-helium-medium"
 	h, _ := newHarness(
 		running(),
 		idle(
-			agyStep{Type: "PLANNER_RESPONSE", Status: "DONE", ToolCalls: 1, Model: "gemini-4-neon-high", InputTokens: 300, OutputTokens: 40},
+			agyStep{Type: "PLANNER_RESPONSE", Status: "DONE", ToolCalls: 1, Model: "gemini-4-neon-medium", InputTokens: 300, OutputTokens: 40},
 			final,
 		),
 	)
@@ -286,34 +289,62 @@ func TestRunNative_OrchestratorNeon_AllowsPlannerNeonThenExecutorHydrogen(t *tes
 	if err != nil || res.Status != protocol.StatusSucceeded || res.Summary != "MYO_NEON_OK" {
 		t.Fatalf("res=%+v err=%v", res, err)
 	}
-	if res.ObservedModel != "gemini-4-neon-high -> gemini-4-hydrogen-high" {
-		t.Fatalf("ObservedModel = %q, want %q", res.ObservedModel, "gemini-4-neon-high -> gemini-4-hydrogen-high")
+	if res.ObservedModel != "gemini-4-neon-medium -> gemini-helium-medium" {
+		t.Fatalf("ObservedModel = %q, want %q", res.ObservedModel, "gemini-4-neon-medium -> gemini-helium-medium")
 	}
 	if h.killed.Load() {
 		t.Fatal("window must stay open after valid Plan & Execute Orchestrator Neon completion")
 	}
 }
 
-func TestRunNative_OrchestratorNeon_AllowsPlannerNeonThenFlashWorkerExecutor(t *testing.T) {
-	final := finalStep("MYO_FLASH_WORKER_OK")
-	final.Model = "gemini-flash-worker-agy"
-	h, _ := newHarness(
-		running(),
-		idle(
-			agyStep{Type: "PLANNER_RESPONSE", Status: "DONE", ToolCalls: 1, Model: "gemini-4-neon-high", InputTokens: 200, OutputTokens: 30},
-			final,
-		),
-	)
+func TestRunNative_Orchestrator_RejectsIgnoredEffort(t *testing.T) {
+	// The CLI ignores planner values it does not recognize and silently runs at high.
+	h, _ := newHarness(agyTurnState{
+		ConversationID: "conv-1", FoundInput: true, Status: "CASCADE_RUN_STATUS_RUNNING", NotFullyIdle: true,
+		Steps: []agyStep{{Type: "PLANNER_RESPONSE", Status: "DONE", ToolCalls: 1, Model: "gemini-4-neon-high"}},
+	})
 	cmd := nativeCmd()
-	cmd.Profile.RequestedModel = "gemini-pro-orchestrator-neon"
-	cmd.Profile.Effort = ""
-
+	cmd.Profile.RequestedModel = "orchestrator carbon"
+	cmd.Profile.Effort = "low"
 	res, err := h.a.RunTask(context.Background(), cmd)
-	if err != nil || res.Status != protocol.StatusSucceeded || res.Summary != "MYO_FLASH_WORKER_OK" {
-		t.Fatalf("res=%+v err=%v", res, err)
+	if err == nil || !h.killed.Load() || !strings.Contains(res.Summary, "gemini-pro-orchestrator, esforço low") {
+		t.Fatalf("res=%+v err=%v killed=%v", res, err, h.killed.Load())
 	}
-	if res.ObservedModel != "gemini-4-neon-high -> gemini-flash-worker-agy" {
-		t.Fatalf("ObservedModel = %q, want %q", res.ObservedModel, "gemini-4-neon-high -> gemini-flash-worker-agy")
+}
+
+func TestVerifyHeadlessModel(t *testing.T) {
+	const nonce = "myo-attempt-now"
+	profile := protocol.Profile{RequestedModel: "orchestrator neon", Effort: "low"}
+	turn := func(input, model string) string {
+		return `{"type":"USER_INPUT","content":"` + input + `"}` + "\n" + `{"type":"PLANNER_RESPONSE","status":"DONE","model":"` + model + `","content":"ok"}` + "\n"
+	}
+	tests := []struct {
+		name, transcript, wantObserved string
+		wantErr                        bool
+	}{
+		{"requested effort used", turn(nonce, "gemini-4-neon-low"), "gemini-4-neon-low", false},
+		{"ignored effort fails despite the echoed slug", turn(nonce, "gemini-4-neon-high"), "gemini-4-neon-high", true},
+		{"older turns are not judged", turn("antigo", "gemini-4-hydrogen-high") + turn(nonce, "gemini-4-neon-low"), "gemini-4-neon-low", false},
+		{"no transcript reports unknown, not the echo", "", "unknown", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := t.TempDir()
+			if tt.transcript != "" {
+				p := transcriptPath(base, "conv-1", "transcript.jsonl")
+				if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(p, []byte(tt.transcript), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res := runtime.WorkerResult{WorkerSessionID: "conv-1", ObservedModel: "gemini-pro-orchestrator-neon", Status: protocol.StatusSucceeded}
+			err := verifyHeadlessModel(&res, profile, base, nonce)
+			if (err != nil) != tt.wantErr || res.ObservedModel != tt.wantObserved || (res.Status == protocol.StatusFailed) != tt.wantErr {
+				t.Fatalf("res=%+v err=%v", res, err)
+			}
+		})
 	}
 }
 

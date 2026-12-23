@@ -4,8 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -62,7 +60,6 @@ func (a *Adapter) BuildArgs(cmd protocol.CommandEnvelope) []string {
 	if timeoutSec < 0 {
 		timeoutSec = 0
 	}
-	model, effort := protocol.ResolveModelAndEffort(protocol.ProviderAntigravity, cmd.Profile.RequestedModel, cmd.Profile.Effort)
 	args := []string{
 		"--output-format", "stream-json",
 		"--input-format", "stream-json",
@@ -77,12 +74,7 @@ func (a *Adapter) BuildArgs(cmd protocol.CommandEnvelope) []string {
 	if strings.TrimSpace(cmd.WorkerProject) != "" {
 		args = append(args, "--project", strings.TrimSpace(cmd.WorkerProject))
 	}
-	if model != "" && model != "default" {
-		args = append(args, "--settings", fmt.Sprintf("{\"model\":%q}", model), "--model", model)
-	}
-	if effort != "" {
-		args = append(args, "--effort", effort)
-	}
+	args = append(args, modelArgs(cmd.Profile)...)
 	return args
 }
 
@@ -337,84 +329,6 @@ func resolveOrSyncAntigravityIDE(ctx context.Context, payload map[string]any) (m
 	return resp, nil
 }
 
-func acquireInterProcessLock(ctx context.Context, lockPath string) (func(), error) {
-	for {
-		f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if err == nil {
-			_, _ = fmt.Fprintf(f, "pid=%d time=%s\n", os.Getpid(), time.Now().UTC().Format(time.RFC3339Nano))
-			_ = f.Close()
-			return func() {
-				_ = os.Remove(lockPath)
-			}, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return nil, fmt.Errorf("failed to create MCP lock %q: %w", lockPath, err)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("timed out waiting for inter-process MCP lock %q: %w", lockPath, ctx.Err())
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-}
-
-func IsolateGlobalMCPConfig(ctx context.Context, configPath string) (shaBefore string, restore func() (string, error), err error) {
-	if strings.TrimSpace(configPath) == "" {
-		return "", func() (string, error) { return "", nil }, nil
-	}
-	lockPath := configPath + ".myo.lock"
-	unlock, err := acquireInterProcessLock(ctx, lockPath)
-	if err != nil {
-		return "", nil, err
-	}
-
-	origBytes, err := os.ReadFile(configPath)
-	if errors.Is(err, os.ErrNotExist) {
-		unlock()
-		return "", func() (string, error) { return "", nil }, nil
-	}
-	if err != nil {
-		unlock()
-		return "", nil, err
-	}
-	sumBefore := sha256.Sum256(origBytes)
-	shaBefore = hex.EncodeToString(sumBefore[:])
-
-	var parsed map[string]any
-	if err := json.Unmarshal(origBytes, &parsed); err != nil {
-		unlock()
-		return "", nil, err
-	}
-	parsed["mcpServers"] = map[string]any{}
-	isolatedBytes, err := json.MarshalIndent(parsed, "", "  ")
-	if err != nil {
-		unlock()
-		return "", nil, err
-	}
-	if err := os.WriteFile(configPath, append(isolatedBytes, '\n'), 0o644); err != nil {
-		unlock()
-		return "", nil, err
-	}
-
-	restoreFn := func() (string, error) {
-		defer unlock()
-		if writeErr := os.WriteFile(configPath, origBytes, 0o644); writeErr != nil {
-			return "", fmt.Errorf("failed to restore mcp_config.json: %w", writeErr)
-		}
-		afterBytes, readErr := os.ReadFile(configPath)
-		if readErr != nil {
-			return "", fmt.Errorf("failed to read restored mcp_config.json: %w", readErr)
-		}
-		sumAfter := sha256.Sum256(afterBytes)
-		shaAfter := hex.EncodeToString(sumAfter[:])
-		if shaAfter != shaBefore {
-			return shaAfter, fmt.Errorf("mcp_config.json SHA-256 mismatch after restore: before=%s after=%s", shaBefore, shaAfter)
-		}
-		return shaAfter, nil
-	}
-	return shaBefore, restoreFn, nil
-}
-
 func (a *Adapter) RunTask(ctx context.Context, cmd protocol.CommandEnvelope) (res runtime.WorkerResult, retErr error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -427,6 +341,12 @@ func (a *Adapter) RunTask(ctx context.Context, cmd protocol.CommandEnvelope) (re
 	}
 	defer cancel()
 
+	if a.NativeWatch {
+		// Uma execução sem tela interrompida pode ter deixado os MCPs vazios.
+		if err := RecoverGlobalMCPConfig(a.MCPConfigPath); err != nil {
+			monitor.FromContext(ctx).Line("Aviso: não foi possível recuperar a configuração de MCPs: " + err.Error())
+		}
+	}
 	if a.AutoSkipHeadlessMCP && !a.NativeWatch {
 		_, restore, err := IsolateGlobalMCPConfig(runCtx, a.MCPConfigPath)
 		if err != nil {
@@ -499,7 +419,9 @@ func (a *Adapter) RunTask(ctx context.Context, cmd protocol.CommandEnvelope) (re
 	}
 	proc.Env = append(os.Environ(), "CI=true")
 
-	prompt := codex.BuildPrompt(cmd.Spec)
+	// O nonce localiza este turno no transcript, a única fonte do modelo real no modo sem tela.
+	nonce := fmt.Sprintf("myo-attempt-%s-%s-%s-%d", cmd.RunID, cmd.TaskID, cmd.AttemptID, time.Now().UnixNano())
+	prompt := codex.BuildPrompt(cmd.Spec) + "\n[" + nonce + "]"
 	inputLine, err := json.Marshal(map[string]any{
 		"event": "user",
 		"message": map[string]string{
@@ -595,12 +517,9 @@ func (a *Adapter) RunTask(ctx context.Context, cmd protocol.CommandEnvelope) (re
 	if res.WorkerSessionID != "" {
 		syncIDE(res.WorkerSessionID, true)
 	}
-	if parseErr == nil && res.ObservedModel != "" && res.ObservedModel != "unknown" {
-		if badModel := findDisallowedModelList(cmd.Profile.RequestedModel, cmd.Profile.Effort, strings.Split(res.ObservedModel, " -> ")); badModel != "" {
-			msg := fmt.Sprintf("o Antigravity respondeu com o modelo %q, diferente do solicitado (%s); substituição silenciosa rejeitada (R04)", badModel, cmd.Profile.RequestedModel)
-			res.Status = protocol.StatusFailed
-			res.Summary = msg
-			return res, errors.New(msg)
+	if parseErr == nil {
+		if err := verifyHeadlessModel(&res, cmd.Profile, defaultAGYBaseDir(), nonce); err != nil {
+			return res, err
 		}
 	}
 	return res, parseErr

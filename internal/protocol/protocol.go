@@ -3,6 +3,7 @@ package protocol
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -22,12 +23,20 @@ const (
 	ProviderClaude      Provider = "claude"
 	ProviderCopilot     Provider = "copilot"
 
-	DefaultAntigravityModel  = "gemini-4-hydrogen-medium"
+	DefaultAntigravityModel  = "gemini-helium-medium"
 	DefaultAntigravityEffort = "medium"
 	DefaultCodexModel        = "gpt-6.1-sol"
 	DefaultCodexEffort       = "low"
 	DefaultClaudeModel       = "sonnet"
 	DefaultClaudeEffort      = "medium"
+)
+
+// Slugs dos modelos compostos (planner + executor) do agy. O slug do Carbon não tem sufixo.
+const (
+	AntigravityOrchestratorNeon   = "gemini-pro-orchestrator-neon"
+	AntigravityOrchestratorCarbon = "gemini-pro-orchestrator"
+
+	defaultOrchestratorEffort = "high"
 )
 
 func isEffortKeyword(s string) bool {
@@ -61,12 +70,33 @@ func antigravityModelEffortSuffix(model string) (base string, suffix string) {
 	return model, ""
 }
 
+// validateAntigravityEffort recusa níveis que o modelo não oferece, em vez de
+// deixar a CLI ignorá-los em silêncio. Recebe modelo e esforço já resolvidos.
+func validateAntigravityEffort(model, effort string) error {
+	// O resolvedor anexa ao slug qualquer nível digitado, até os desconhecidos.
+	base := strings.TrimSuffix(strings.ToLower(model), "-"+effort)
+	allowed := []string{"low", "medium", "high"}
+	switch base {
+	case AntigravityOrchestratorNeon, AntigravityOrchestratorCarbon, "gemini-4-carbon":
+	case "gemini-helium", "gemini-4-neon", "gemini-4-hydrogen":
+		allowed = append(allowed, "xhigh")
+	default:
+		return nil
+	}
+	if !slices.Contains(allowed, effort) {
+		return fmt.Errorf("o modelo %q não aceita esforço %q; use %s", base, effort, strings.Join(allowed, ", "))
+	}
+	return nil
+}
+
 func antigravityTieredFamily(base string) bool {
 	switch strings.ToLower(strings.TrimSpace(base)) {
 	case "gemini-3.8-flash",
 		"gemini-4-neon",
 		"gemini-4-argon",
 		"gemini-4-hydrogen",
+		"gemini-4-carbon",
+		"gemini-helium",
 		"claude-opus-5-5",
 		"claude-sonnet-5-5":
 		return true
@@ -82,7 +112,7 @@ func ResolveModelAndEffort(provider Provider, requestedModel, effort string) (st
 	lower := strings.ToLower(m)
 	// Parse optional "(low|medium|high|xhigh|max)" suffix if passed in model string, e.g. "sol 6.1(low)" or "gemini 3.8(high)"
 	// Ignore non-effort parentheticals such as "Orchestrator (Neon)".
-	if idx := strings.Index(lower, "("); idx > 0 && strings.HasSuffix(lower, ")") {
+	if idx := strings.LastIndex(lower, "("); idx > 0 && strings.HasSuffix(lower, ")") {
 		parsedEffort := strings.TrimSpace(lower[idx+1 : len(lower)-1])
 		if isEffortKeyword(parsedEffort) {
 			if eff == "" {
@@ -101,7 +131,7 @@ func ResolveModelAndEffort(provider Provider, requestedModel, effort string) (st
 			if eff == "" {
 				eff = DefaultAntigravityEffort
 			}
-			m = fmt.Sprintf("gemini-4-hydrogen-%s", eff)
+			m = fmt.Sprintf("gemini-helium-%s", eff)
 			return m, eff
 		case "gemini 3.8", "gemini-3.8", "gemini 3.8 flash", "gemini-3.8-flash":
 			// Pedido explicito: mantido; se o plano nao oferecer o modelo, a CLI recusa (R04).
@@ -110,15 +140,27 @@ func ResolveModelAndEffort(provider Provider, requestedModel, effort string) (st
 			}
 			m = fmt.Sprintf("gemini-3.8-flash-%s", eff)
 			return m, eff
-		case "orchestrator (neon)", "orchestrator neon", "orchestrator-neon":
-			return "gemini-pro-orchestrator-neon", ""
+		case "orchestrator (neon)", "orchestrator neon", "orchestrator-neon", AntigravityOrchestratorNeon:
+			if eff == "" {
+				eff = defaultOrchestratorEffort
+			}
+			return AntigravityOrchestratorNeon, eff
+		case "orchestrator (carbon)", "orchestrator carbon", "orchestrator-carbon", AntigravityOrchestratorCarbon:
+			if eff == "" {
+				eff = defaultOrchestratorEffort
+			}
+			return AntigravityOrchestratorCarbon, eff
 		case "orchestrator (argon)", "orchestrator argon", "orchestrator-argon":
 			return "gemini-pro-orchestrator-g1-pro", ""
-		case "gemini 4 neon", "gemini-4-neon":
+		case "helium", "gemini helium", "gemini-helium", "gemini 4 helium", "gemini-4-helium":
+			m = "gemini-helium"
+		case "carbon", "gemini carbon", "gemini 4 carbon", "gemini-4-carbon":
+			m = "gemini-4-carbon"
+		case "neon", "gemini neon", "gemini 4 neon", "gemini-4-neon":
 			m = "gemini-4-neon"
 		case "gemini 4 argon", "gemini-4-argon":
 			m = "gemini-4-argon"
-		case "gemini 4 hydrogen", "gemini-4-hydrogen":
+		case "hydrogen", "gemini hydrogen", "gemini 4 hydrogen", "gemini-4-hydrogen":
 			m = "gemini-4-hydrogen"
 		case "claude opus 5.5", "claude-opus-5-5":
 			m = "claude-opus-5-5"
@@ -413,6 +455,11 @@ func (c *CommandEnvelope) Validate() error {
 			c.Profile.Provider = c.WorkerProvider
 		}
 		c.Profile.NormalizeModels()
+		if c.Profile.Provider == ProviderAntigravity {
+			if err := validateAntigravityEffort(c.Profile.RequestedModel, c.Profile.Effort); err != nil {
+				return err
+			}
+		}
 	case ActionAskUser:
 		if strings.TrimSpace(c.Question) == "" {
 			return errors.New("question is required for ask_user")

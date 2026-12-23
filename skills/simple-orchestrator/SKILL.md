@@ -35,7 +35,7 @@ Modelos padrão (quando o usuário não escolher):
 
 | Worker | Padrão | Observação |
 | --- | --- | --- |
-| Antigravity | `gemini-4-hydrogen-medium`, esforço `medium` | Aceita `low`, `medium`, `high` e `xhigh`. O `gemini-3.8-flash` só funciona se pedido explicitamente e se o plano o oferecer (a ponte nunca o escolhe sozinha). **Atenção:** os modelos compostos `Orchestrator (Neon)` (`gemini-pro-orchestrator-neon`) e `Orchestrator (Argon)` (`gemini-pro-orchestrator-g1-pro`) **não aceitam `--effort`** (o planner roda sempre em `high`; a ponte omite `--effort` automaticamente). Se o usuário pedir `medium` ou `low` em Neon/Hydrogen/Argon, use o modelo direto (`gemini-4-neon`, `gemini-4-hydrogen`, `gemini-4-argon`) com `--effort medium` ou `low`. A ponte isola a sessão com `--settings` e encerra a janela na hora (R04) se o modelo observado divergir. |
+| Antigravity | `gemini-helium-medium`, esforço `medium` | Modelos diretos: `helium`, `neon` e `hydrogen` (`low`, `medium`, `high`, `xhigh`) e `carbon` (`low`, `medium`, `high`). Modelos compostos (planner + executor): `orchestrator neon` e `orchestrator carbon`, com `--effort low`, `medium` ou `high` (sem `--effort`: `high`). O esforço vale para os dois papéis: Neon ou Carbon planeja e Helium executa. A ponte recusa níveis que o modelo não oferece. O `orchestrator argon` só funciona se o plano o oferecer e não aceita esforço. O `gemini-3.8-flash` só é usado se pedido explicitamente. Se o modelo ou o esforço observado divergir do pedido, a tarefa falha com o motivo (R04). |
 | Codex | `gpt-6.1-sol`, esforço `low` | Aceita `--model` (`gpt-6.1-sol`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.3-astra`, `gpt-6.1-terra`) e `--effort` explícitos. |
 | Claude | `sonnet`, esforço `medium` | Aceita `--model` (`sonnet`, `opus`, `fable` ou nome completo) e `--effort` (`low`, `medium`, `high`, `xhigh`, `max`). Rejeita falhas silenciosas e troca de modelo (R04). |
 
@@ -89,7 +89,7 @@ Chat do worker:
 - A ponte devolve o resultado quando esse primeiro turno termina, e a janela continua aberta. O que o usuário digitar nela depois não entra no resultado.
 - **Não feche a janela antes do fim do turno**: isso interrompe a tarefa e a ponte retorna falha com o motivo.
 - Se a CLI do worker mostrar um diálogo (aviso de limite de uso, confirmação, login), a tarefa fica parada até o usuário responder na janela. Avise o usuário se a espera demorar.
-- Nos dois modos sem tela, o worker Antigravity esvazia temporariamente os MCPs globais de `~/.gemini/config/mcp_config.json` e restaura os bytes exatos ao terminar (conferidos por SHA-256).
+- Nos dois modos sem tela, o worker Antigravity esvazia temporariamente os MCPs globais de `~/.gemini/config/mcp_config.json` e restaura os bytes exatos ao terminar (conferidos por SHA-256). Se a ponte for interrompida no meio, a próxima delegação ao Antigravity recupera a configuração a partir de `mcp_config.json.myo-backup`; não apague esse arquivo.
 - Em todos os modos, o log legível fica em `%LOCALAPPDATA%\SimpleOrchestrator\live\<run_id>\<task_id>-<attempt_id>.live.log` e a cópia integral do resumo em `%LOCALAPPDATA%\SimpleOrchestrator\detached\<run_key_ou_id>__<task_id>__<attempt_id>.summary.md`.
 
 ## 4. Confirmar e encerrar

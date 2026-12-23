@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,31 +66,47 @@ func TestBuildArgs_DefaultZeroPrintTimeout(t *testing.T) {
 	if !strings.Contains(joined, "--mode auto") || !strings.Contains(joined, "--dangerously-skip-permissions") {
 		t.Fatalf("expected --mode auto and --dangerously-skip-permissions, got: %s", joined)
 	}
-	for _, want := range []string{`--settings {"model":"gemini-4-hydrogen-medium"}`, "--model gemini-4-hydrogen-medium", "--effort medium"} {
+	for _, want := range []string{`--settings {"model":"gemini-helium-medium"}`, "--model gemini-helium-medium", "--effort medium"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("expected %q in default BuildArgs, got: %s", want, joined)
 		}
 	}
 }
 
-func TestBuildArgs_OrchestratorNeonOmitsEffortAndSetsSessionSettings(t *testing.T) {
+func TestBuildArgs_OrchestratorSetsRolesInsteadOfEffort(t *testing.T) {
 	t.Parallel()
-	adapter := NewAdapter("agy.EXE", "", false)
-	args := adapter.BuildArgs(protocol.CommandEnvelope{
-		WorkerProvider: protocol.ProviderAntigravity,
-		Profile: protocol.Profile{
-			RequestedModel: "gemini-pro-orchestrator-neon",
-			Effort:         "medium",
-		},
-	})
-	joined := strings.Join(args, " ")
-	if strings.Contains(joined, "--effort") {
-		t.Fatalf("expected no --effort for Orchestrator Neon, got: %s", joined)
+	tests := []struct {
+		name, model, effort, wantModel, wantSettings string
+	}{
+		{"neon low", "orchestrator neon", "low", "gemini-pro-orchestrator-neon",
+			`{"model":"gemini-pro-orchestrator-neon","orchestrator":{"planner":"Gemini Neon (Low)","executor":"Gemini Helium (Low)"}}`},
+		{"neon default is explicit high", "orchestrator neon", "", "gemini-pro-orchestrator-neon",
+			`{"model":"gemini-pro-orchestrator-neon","orchestrator":{"planner":"Gemini Neon (High)","executor":"Gemini Helium (High)"}}`},
+		{"carbon medium", "orchestrator carbon", "medium", "gemini-pro-orchestrator",
+			`{"model":"gemini-pro-orchestrator","orchestrator":{"planner":"Gemini Carbon (Medium)","executor":"Gemini Helium (Medium)"}}`},
+		{"argon unchanged", "orchestrator argon", "low", "gemini-pro-orchestrator-g1-pro",
+			`{"model":"gemini-pro-orchestrator-g1-pro"}`},
 	}
-	for _, want := range []string{`--settings {"model":"gemini-pro-orchestrator-neon"}`, "--model gemini-pro-orchestrator-neon"} {
-		if !strings.Contains(joined, want) {
-			t.Fatalf("expected %q in BuildArgs, got: %s", want, joined)
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := protocol.CommandEnvelope{
+				WorkerProvider: protocol.ProviderAntigravity,
+				Profile:        protocol.Profile{RequestedModel: tt.model, Effort: tt.effort},
+			}
+			a := NewAdapter("agy.EXE", "", false)
+			for mode, args := range map[string][]string{"headless": a.BuildArgs(cmd), "interactive": a.buildInteractiveArgs(cmd, "oi")} {
+				if slices.Contains(args, "--effort") {
+					t.Errorf("%s: orchestrator must omit --effort: %q", mode, args)
+				}
+				if i := slices.Index(args, "--settings"); i < 0 || args[i+1] != tt.wantSettings {
+					t.Errorf("%s: want settings %s, got %q", mode, tt.wantSettings, args)
+				}
+				if i := slices.Index(args, "--model"); i < 0 || args[i+1] != tt.wantModel {
+					t.Errorf("%s: want model %s, got %q", mode, tt.wantModel, args)
+				}
+			}
+		})
 	}
 }
 
@@ -215,10 +232,36 @@ func TestParseStreamJSONL_ObservedModelsAndR04Validation(t *testing.T) {
 	if res.ObservedModel != "gemini-4-neon-high -> gemini-4-hydrogen-high" {
 		t.Fatalf("ObservedModel = %q, want %q", res.ObservedModel, "gemini-4-neon-high -> gemini-4-hydrogen-high")
 	}
-	if bad := findDisallowedModelList("gemini-pro-orchestrator-neon", "medium", strings.Split(res.ObservedModel, " -> ")); bad != "" {
-		t.Fatalf("expected Plan & Execute sequence to be allowed, got disallowed %q", bad)
+}
+
+func TestFindDisallowedModelList(t *testing.T) {
+	t.Parallel()
+	const neon, carbon = "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator"
+	tests := []struct {
+		name, model, effort string
+		observed            []string
+		want                string
+	}{
+		{"neon planner then helium executor", neon, "low", []string{"gemini-4-neon-low", "gemini-helium-low"}, ""},
+		{"carbon planner then helium executor", carbon, "medium", []string{"gemini-4-carbon-medium", "gemini-helium-medium"}, ""},
+		{"executor may hand back to planner", neon, "low", []string{"gemini-4-neon-low", "gemini-helium-low", "gemini-4-neon-low"}, ""},
+		{"ignored planner effort", neon, "low", []string{"gemini-4-neon-high"}, "gemini-4-neon-high"},
+		{"ignored executor effort", neon, "low", []string{"gemini-4-neon-low", "gemini-helium-high"}, "gemini-helium-high"},
+		{"carbon silently planned by neon", carbon, "high", []string{"gemini-4-neon-high"}, "gemini-4-neon-high"},
+		{"carbon request answered by the neon orchestrator", carbon, "high", []string{neon}, neon},
+		{"hydrogen is not the requested executor", neon, "high", []string{"gemini-4-neon-high", "gemini-4-hydrogen-high"}, "gemini-4-hydrogen-high"},
+		{"executor before planner", neon, "high", []string{"gemini-helium-high"}, "gemini-helium-high"},
+		{"argon still accepts hydrogen", "orchestrator argon", "", []string{"gemini-4-argon-high", "gemini-4-hydrogen-high"}, ""},
+		{"argon accepts helium", "orchestrator argon", "", []string{"gemini-4-argon-high", "gemini-helium-high"}, ""},
+		{"direct helium", "helium", "medium", []string{"gemini-helium-medium"}, ""},
+		{"direct helium other effort", "helium", "medium", []string{"gemini-helium-high"}, "gemini-helium-high"},
 	}
-	if bad := findDisallowedModelList("gemini-pro-orchestrator-neon", "medium", []string{"gemini-4-hydrogen-high"}); bad != "gemini-4-hydrogen-high" {
-		t.Fatalf("expected initial Hydrogen fallback to be rejected, got %q", bad)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := findDisallowedModelList(tt.model, tt.effort, tt.observed); got != tt.want {
+				t.Fatalf("findDisallowedModelList() = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
