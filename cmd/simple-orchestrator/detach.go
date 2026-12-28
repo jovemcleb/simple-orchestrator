@@ -259,6 +259,13 @@ func runCollect(args []string, stdout, stderr io.Writer) int {
 		var outMap map[string]any
 		if json.Unmarshal(r.Output, &outMap) == nil && outMap != nil {
 			outMap["summary_file"] = summaryPath
+			if event, ok := outMap["event"].(map[string]any); ok && len(summary) > maxInlineSummaryBytes {
+				if short, cut := inlineSummary(summaryPath, summary); cut {
+					event["summary"] = short
+					outMap["summary_truncated"] = true
+					outMap["summary_bytes"] = len(summary)
+				}
+			}
 			_ = writeJSON(stdout, outMap)
 		} else {
 			_ = writeJSON(stdout, r.Output)

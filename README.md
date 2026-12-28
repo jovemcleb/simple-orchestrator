@@ -140,7 +140,7 @@ Em todos os modos, o log legível fica em `<estado>/live/<run_id>/<task_id>-<att
 | Comando | Para que serve |
 | --- | --- |
 | `delegate` | Inicia (ou reaproveita) uma execução, roda o worker e devolve o resultado em JSON. Com `--detach`, roda em segundo plano e responde na hora. |
-| `collect --run-key <k> --task-id <t> --attempt-id <a> [--summary-only]` | Lê o resultado de um `delegate --detach`. Código `3` enquanto o worker ainda trabalha. Com `--summary-only`, imprime só o texto final limpo (útil para respostas grandes). |
+| `collect --run-key <k> --task-id <t> --attempt-id <a> [--summary-only]` | Lê o resultado de um `delegate --detach`. Código `3` enquanto o worker ainda trabalha. Com `--summary-only`, imprime só o texto final limpo e completo, sem o corte de 16.000 bytes. |
 | `status --run-id <id> [--recover]` | Mostra o estado salvo de uma execução e recupera após interrupção. Se você só tem o `--run-key`, o `run_id` correspondente está em `%LOCALAPPDATA%\SimpleOrchestrator\run_keys.json`. |
 | `ack --run-id <id> --task-id <t> --attempt-id <a>` | Confirma que a maestra processou o resultado (ou use `--auto-ack` no `delegate`). |
 | `finish --run-id <id>` | Encerra a execução depois que todas as entregas foram confirmadas. |
@@ -164,6 +164,8 @@ Principais opções do `delegate` (veja todas com `simple-orchestrator delegate 
 | `--detach` | Roda a delegação num processo oculto em segundo plano e devolve na hora o comando `collect`. Quando o worker termina, aparece uma notificação do Windows. Exige `--run-key` ou `--run-id`. |
 
 O JSON de resposta traz `ok`, `event.summary` (a resposta do worker), `event.observed_model`, `event.usage` e `inference_calls_during_wait`, que deve ser sempre `0`: a ponte espera sem chamar nenhum modelo.
+
+Para não encher o contexto do chat, `event.summary` vai até 16.000 bytes. Acima disso ele é cortado, com um aviso no fim, e o JSON traz `summary_truncated: true` e `summary_bytes` (tamanho original). O texto completo fica sempre em `summary_file`.
 
 ### Delegar sem esperar (`--detach`)
 
