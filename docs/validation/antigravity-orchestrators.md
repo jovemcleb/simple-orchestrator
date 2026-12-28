@@ -47,3 +47,14 @@ Delegação sem tela com a configuração real (três servidores). A ponte foi e
 | Depois da delegação seguinte | 3, SHA-256 igual ao inicial | não | não |
 
 A delegação seguinte passou em 15 s, sem intervenção.
+
+## CPU da ponte ao procurar a conversa nova (28/12/2026)
+
+A busca por chats novos passou a pular as pastas de `brain/` modificadas antes do início da delegação. Conta com cerca de 230 conversas, Windows, janela interativa, `--read-only`.
+
+| Ponte | Pedido | Até achar a conversa | CPU da ponte | Resultado |
+| --- | --- | --- | --- | --- |
+| v0.3.0 (varredura igual à da v0.4.0) | `orchestrator neon`, `medium`, análise longa | 133 s | ~62 s (~47% de um núcleo) | Passou |
+| commit `1e35f99` | `gemini-helium-low`, ler `go.mod` | 9,9 s | 0,23 s (~2% de um núcleo) | Passou em 14 s; CPU total 0,39 s |
+
+As tarefas e os modelos são diferentes: compare o uso de CPU por segundo, não a duração. O tempo até o `agy` criar a conversa não depende desta correção.

@@ -408,3 +408,53 @@ func TestHasCandidateFinalOrError(t *testing.T) {
 		t.Fatal("ERROR status must trigger candidate")
 	}
 }
+
+func TestFindConversationIDGo_OnlyLooksAtConversationsTouchedSinceStart(t *testing.T) {
+	const nonce = "myo-attempt-scan"
+	start := time.Now()
+	old := start.Add(-time.Hour)
+
+	// write creates a conversation whose folder has the given modification time.
+	write := func(t *testing.T, base, cid, name, content string, dirTime time.Time) {
+		t.Helper()
+		p := transcriptPath(base, cid, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(filepath.Join(base, "brain", cid), dirTime, dirTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("skips folders older than the delegation", func(t *testing.T) {
+		base := t.TempDir()
+		write(t, base, "old", "transcript.jsonl", nonce, old)
+		if got := findConversationIDGo(base, nonce, start); got != "" {
+			t.Fatalf("got %q, want the old conversation to be skipped", got)
+		}
+		if got := findConversationIDGo(base, nonce, time.Time{}); got != "old" {
+			t.Fatalf("without a start time got %q, want %q", got, "old")
+		}
+	})
+
+	for _, name := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
+		t.Run("finds a new conversation by "+name, func(t *testing.T) {
+			base := t.TempDir()
+			write(t, base, "a-old", name, "other", old)
+			write(t, base, "b-parallel", name, "myo-attempt-other", start)
+			write(t, base, "c-new", name, nonce, start)
+			if got := findConversationIDGo(base, nonce, start); got != "c-new" {
+				t.Fatalf("got %q, want %q", got, "c-new")
+			}
+		})
+	}
+
+	t.Run("missing brain folder", func(t *testing.T) {
+		if got := findConversationIDGo(t.TempDir(), nonce, start); got != "" {
+			t.Fatalf("got %q, want empty", got)
+		}
+	})
+}
