@@ -50,25 +50,26 @@ func transcriptPath(base, cid, name string) string {
 	return filepath.Join(base, "brain", cid, ".system_generated", "logs", name)
 }
 
+// findConversationIDGo finds the new conversation whose transcript holds nonce.
+// It runs on every poll until agy writes the transcript, which can take minutes,
+// so folders last modified before the delegation are skipped using the directory
+// listing alone: a new conversation's folder is always created after since.
 func findConversationIDGo(base, nonce string, since time.Time) string {
 	if nonce == "" {
 		return ""
 	}
 	cutoff := since.Add(-2 * time.Second)
-	for _, name := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
-		matches, _ := filepath.Glob(filepath.Join(base, "brain", "*", ".system_generated", "logs", name))
-		for _, p := range matches {
-			st, err := os.Stat(p)
-			if err != nil || (!since.IsZero() && st.ModTime().Before(cutoff)) {
+	entries, _ := os.ReadDir(filepath.Join(base, "brain"))
+	for _, e := range entries {
+		if !since.IsZero() {
+			if info, err := e.Info(); err != nil || info.ModTime().Before(cutoff) {
 				continue
 			}
-			b, err := os.ReadFile(p)
-			if err != nil {
-				continue
-			}
-			if bytes.Contains(b, []byte(nonce)) {
-				// .../<base>/brain/<cid>/.system_generated/logs/<name>
-				return filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(p))))
+		}
+		for _, name := range []string{"transcript.jsonl", "transcript_full.jsonl"} {
+			b, err := os.ReadFile(transcriptPath(base, e.Name(), name))
+			if err == nil && bytes.Contains(b, []byte(nonce)) {
+				return e.Name()
 			}
 		}
 	}
