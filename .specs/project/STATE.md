@@ -39,7 +39,7 @@
 
 ## Próxima ação
 
-v0.4.0 publicada em https://github.com/jovemcleb/simple-orchestrator/releases/tag/v0.4.0 (suporte multiplataforma Windows/macOS/Linux, SQLite em Go puro sem Python 3 e `--read-only` no Antigravity); T10 (Claude Code) validado em toda a matriz em `docs/validation/claude.md`. Próximo: colher retorno de testadores, fazer smoke real de `--read-only` no `agy` headless, validar em desktop real macOS/Linux, validar o Copilot (T11) quando houver conta com modelos explícitos e concluir T12 (validação visual nas UIs Codex Desktop e Antigravity IDE como maestras). A partir do Codex Desktop, o `delegate` precisa rodar fora do sandbox (aprovação/escalação), conforme `docs/validation/first-pair.md`.
+v0.4.1 publicada em https://github.com/jovemcleb/simple-orchestrator/releases/tag/v0.4.1 (busca de conversas novas do Antigravity sem varrer o histórico, PR #5; ensaio em `docs/validation/antigravity-orchestrators.md`). A v0.4.0 trouxe suporte multiplataforma Windows/macOS/Linux, SQLite em Go puro sem Python 3 e `--read-only` no Antigravity; T10 (Claude Code) validado em toda a matriz em `docs/validation/claude.md`. Próximo: colher retorno de testadores, fazer smoke real de `--read-only` no `agy` headless, validar em desktop real macOS/Linux, validar o Copilot (T11) quando houver conta com modelos explícitos e concluir T12 (validação visual nas UIs Codex Desktop e Antigravity IDE como maestras). A partir do Codex Desktop, o `delegate` precisa rodar fora do sandbox (aprovação/escalação), conforme `docs/validation/first-pair.md`.
 
 ## Pendências posteriores
 
