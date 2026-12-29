@@ -69,3 +69,17 @@ Binário do commit `9a449b7`, Windows, janela interativa, `delegate` síncrono, 
 | `summary_file` | 19.613 bytes | As 400 linhas, em ordem, e a linha final |
 
 O JSON trouxe `summary_truncated: true` e `summary_bytes: 19612` (o arquivo termina com uma quebra de linha a mais). O modelo observado foi o pedido, e a delegação terminou em 49 s. `collect` só atende delegações com `--detach`; nesse modo, o corte foi testado apenas com resultado fictício.
+
+## Fila por provedor (29/12/2026)
+
+Binário do commit `6fc7578`, Windows, janela interativa, `gemini-helium-low`, `--read-only`, `--max-parallel 1`. Duas delegações síncronas pedidas com 2 s de diferença, cada uma para ler uma informação de `go.mod`.
+
+| Evento | Tarefa A | Tarefa B |
+| --- | --- | --- |
+| Pedida | 00:43:57 | 00:43:59 |
+| Entrou na fila | não | 00:44:00 |
+| Começou (vaga obtida) | 00:43:58 | 00:44:38, após 39 s na fila |
+| Janela aberta | 00:44:09 | 00:44:56 |
+| Turno concluído | 00:44:37 | 00:45:23 |
+
+As duas respostas estavam corretas, com o modelo pedido e `inference_calls_during_wait: 0`. B avisou no `stderr` que estava na fila e só abriu a janela depois do fim de A. A janela de A continuou aberta e não ocupou vaga.
