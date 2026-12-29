@@ -40,8 +40,30 @@ Ensaios de apoio na mesma data, chamando a ponte direto do terminal: Codex TUI `
 
 Achado adicional: a TUI do Codex pode abrir diálogos (por exemplo, "Approaching rate limits — switch model?") que esperam o usuário; se isso ocorrer durante o turno delegado, a tarefa fica parada até alguém responder na janela.
 
+## Tokens de um chat retomado (29/12/2026)
+
+Binário do commit `28dbbbe`, Windows, janela interativa do Codex, `gpt-6.1-sol`, `low`, `--read-only`. A primeira tarefa criou o chat e a segunda continuou nele com `--worker-session`; a janela da primeira foi fechada antes.
+
+| Tarefa | `resumed` | Entrada | Cache (já na entrada) | Saída | Total informado | Total no arquivo da sessão |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1, chat novo | não | 46.765 | 35.728 | 55 | 46.820 | 46.820 |
+| 2, mesmo chat | sim | 23.719 | 23.503 | 31 | 23.750 | 23.750 |
+
+O contador do Codex no fim marcava 70.570, a soma dos dois turnos. A segunda resposta reaproveitou a informação da primeira. A última coluna vem da soma de `last_token_usage`, que a ponte não usa.
+
+O mesmo par de tarefas no Antigravity (`gemini-helium-low`) e no Claude (`sonnet`, `low`, observado `claude-sonnet-5-6`), com a janela interativa. Os valores informados são iguais aos calculados à parte nos arquivos das sessões:
+
+| Worker | Tarefa | `resumed` | Entrada | Cache | Saída |
+| --- | --- | --- | --- | --- | --- |
+| Antigravity | 1, chat novo | não | 22.178 | 17.153 | 216 |
+| Antigravity | 2, mesmo chat | sim | 16.382 | 0 | 125 |
+| Claude | 1, chat novo | não | 101.622 | 71.406 (já na entrada) | 312 |
+| Claude | 2, mesmo chat | sim | 54.519 | 54.268 (já na entrada) | 44 |
+
+Na primeira tarefa, o Claude gravou 3 linhas para 2 mensagens; cada mensagem foi contada uma vez.
+
 ## Limites e pendências
 
 - As maestras foram as CLIs (`codex exec`, `agy -p`), não as UIs Codex Desktop e Antigravity IDE. Os mecanismos testados (sandbox do Codex, `run_command`/job do AGY) são os mesmos que as UIs usam para comandos, mas a validação visual nas UIs continua como gate próprio (T12).
 - O que o usuário digitar na janela depois do primeiro turno não entra no resultado.
-- Uso de tokens só é informado em chats novos (os contadores são cumulativos por sessão).
+- Uso de tokens só era informado em chats novos (os contadores são cumulativos por sessão). Desde 29/12/2026 a ponte informa também o do turno retomado.

@@ -166,6 +166,8 @@ Principais opções do `delegate` (veja todas com `simple-orchestrator delegate 
 
 O JSON de resposta traz `ok`, `event.summary` (a resposta do worker), `event.observed_model`, `event.usage` e `inference_calls_during_wait`, que deve ser sempre `0`: a ponte espera sem chamar nenhum modelo.
 
+`event.usage` conta só o turno delegado, também quando o worker continua um chat existente; nesse caso o JSON traz `event.resumed: true`. Se a CLI não registrar o uso, o campo não aparece. Os provedores contam o cache de formas diferentes (no Codex e no Claude ele já está dentro de `input_tokens`; no Antigravity vem à parte), então compare tarefas do mesmo provedor.
+
 Para não encher o contexto do chat, `event.summary` vai até 16.000 bytes. Acima disso ele é cortado, com um aviso no fim, e o JSON traz `summary_truncated: true` e `summary_bytes` (tamanho original). O texto completo fica sempre em `summary_file`.
 
 ### Várias delegações ao mesmo tempo

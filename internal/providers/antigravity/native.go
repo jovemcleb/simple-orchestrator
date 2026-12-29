@@ -132,6 +132,28 @@ func readTranscriptStepsGo(base, cid, nonce string) (bool, []agyStep) {
 	return seen, steps
 }
 
+// usageFromSteps adds up the steps of one turn; the transcript counts per step.
+func usageFromSteps(steps []agyStep) *protocol.Usage {
+	u := &protocol.Usage{}
+	for _, s := range steps {
+		u.InputTokens += s.InputTokens
+		u.OutputTokens += s.OutputTokens
+		u.CacheReadTokens += s.CacheReadTokens
+	}
+	u.TotalTokens = u.InputTokens + u.OutputTokens
+	return u
+}
+
+// resumedUsage returns what this turn used in an existing conversation, or nil
+// when the transcript does not hold its prompt.
+func resumedUsage(base, cid, nonce string) *protocol.Usage {
+	found, steps := readTranscriptStepsGo(base, cid, nonce)
+	if !found || len(steps) == 0 {
+		return nil
+	}
+	return usageFromSteps(steps)
+}
+
 func hasCandidateFinalOrError(steps []agyStep) bool {
 	if len(steps) == 0 {
 		return false
@@ -442,16 +464,7 @@ wait:
 
 	_, allModels := observedModelsFromSteps(st.Steps)
 	res := runtime.WorkerResult{WorkerSessionID: sid, ObservedModel: formatObservedModels(allModels)}
-	if isNewChat {
-		u := &protocol.Usage{}
-		for _, s := range st.Steps {
-			u.InputTokens += s.InputTokens
-			u.OutputTokens += s.OutputTokens
-			u.CacheReadTokens += s.CacheReadTokens
-		}
-		u.TotalTokens = u.InputTokens + u.OutputTokens
-		res.Usage = u
-	}
+	res.Usage = usageFromSteps(st.Steps)
 	if failure != "" || final == nil {
 		if failure == "" {
 			failure = "o turno terminou sem resposta final do modelo"

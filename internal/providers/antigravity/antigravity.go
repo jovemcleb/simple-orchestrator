@@ -278,6 +278,10 @@ func (a *Adapter) RunTask(ctx context.Context, cmd protocol.CommandEnvelope) (re
 	if res.WorkerSessionID != "" {
 		syncIDE(res.WorkerSessionID, true)
 	}
+	if !isNewChat {
+		// The stream does not say whether its usage covers only this turn.
+		res.Usage = resumedUsage(defaultAGYBaseDir(), res.WorkerSessionID, nonce)
+	}
 	if parseErr == nil {
 		if err := verifyHeadlessModel(&res, cmd.Profile, defaultAGYBaseDir(), nonce); err != nil {
 			return res, err

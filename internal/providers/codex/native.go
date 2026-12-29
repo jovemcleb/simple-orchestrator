@@ -183,6 +183,7 @@ func (o rolloutOutcome) decided() bool { return o.Completed || o.Aborted || o.Er
 // notBefore are ignored, so earlier turns of a resumed session never count.
 func parseRollout(path string, notBefore time.Time) (rolloutOutcome, error) {
 	var out rolloutOutcome
+	var before protocol.Usage // session total when this turn began
 	f, err := os.Open(path)
 	if err != nil {
 		return out, err
@@ -220,7 +221,15 @@ func parseRollout(path string, notBefore time.Time) (rolloutOutcome, error) {
 			out.SessionID = p.ID
 			continue
 		}
+		var total *protocol.Usage
+		if ev.Type == "event_msg" && p.Type == "token_count" && p.Info != nil {
+			t := p.Info.Total
+			total = &protocol.Usage{InputTokens: t.Input, OutputTokens: t.Output, ThinkingTokens: t.Reasoning, CacheReadTokens: t.Cached, TotalTokens: t.Total}
+		}
 		if ev.Timestamp.Before(cutoff) {
+			if total != nil {
+				before = *total
+			}
 			continue
 		}
 		switch {
@@ -233,12 +242,39 @@ func parseRollout(path string, notBefore time.Time) (rolloutOutcome, error) {
 			out.Aborted = true
 		case p.Type == "error":
 			out.ErrorMsg = p.Message
-		case p.Type == "token_count" && p.Info != nil:
-			t := p.Info.Total
-			out.Usage = &protocol.Usage{InputTokens: t.Input, OutputTokens: t.Output, ThinkingTokens: t.Reasoning, CacheReadTokens: t.Cached, TotalTokens: t.Total}
+		case total != nil:
+			out.Usage = usageSince(before, *total)
 		}
 	}
 	return out, sc.Err()
+}
+
+// usageSince turns the running session total into the usage of the current turn.
+func usageSince(before, total protocol.Usage) *protocol.Usage {
+	if total.TotalTokens < before.TotalTokens {
+		return &total // the session counter restarted
+	}
+	return &protocol.Usage{
+		InputTokens:     total.InputTokens - before.InputTokens,
+		OutputTokens:    total.OutputTokens - before.OutputTokens,
+		ThinkingTokens:  total.ThinkingTokens - before.ThinkingTokens,
+		CacheReadTokens: total.CacheReadTokens - before.CacheReadTokens,
+		TotalTokens:     total.TotalTokens - before.TotalTokens,
+	}
+}
+
+// resumedUsage returns what the turn started at start used in an existing
+// session, or nil when Codex did not record it.
+func resumedUsage(root, sessionID string, start time.Time) *protocol.Usage {
+	path := findRollout(root, sessionID, "", start)
+	if path == "" {
+		return nil
+	}
+	out, err := parseRollout(path, start)
+	if err != nil {
+		return nil
+	}
+	return out.Usage
 }
 
 func failNative(live *monitor.Log, msg string) (runtime.WorkerResult, error) {
@@ -312,15 +348,12 @@ wait:
 		}
 	}
 
-	res := runtime.WorkerResult{WorkerSessionID: oc.SessionID, ObservedModel: oc.Model, Summary: strings.TrimSpace(oc.LastMsg)}
+	res := runtime.WorkerResult{WorkerSessionID: oc.SessionID, ObservedModel: oc.Model, Summary: strings.TrimSpace(oc.LastMsg), Usage: oc.Usage}
 	if res.WorkerSessionID == "" {
 		res.WorkerSessionID = resumeID
 	}
 	if res.ObservedModel == "" {
 		res.ObservedModel = "unknown"
-	}
-	if resumeID == "" {
-		res.Usage = oc.Usage // cumulative per session, so only reliable for new chats
 	}
 	if !oc.Completed {
 		reason := "turno abortado"

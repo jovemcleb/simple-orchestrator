@@ -158,6 +158,7 @@ func (a *Adapter) RunTask(ctx context.Context, cmd protocol.CommandEnvelope) (ru
 	if err != nil {
 		return runtime.WorkerResult{Status: protocol.StatusFailed, Summary: err.Error()}, err
 	}
+	start := time.Now()
 	if err := proc.Start(); err != nil {
 		return runtime.WorkerResult{Status: protocol.StatusFailed, Summary: err.Error()}, err
 	}
@@ -206,6 +207,10 @@ func (a *Adapter) RunTask(ctx context.Context, cmd protocol.CommandEnvelope) (ru
 	res, parseErr := ParseStreamJSONL(stdout.Bytes(), stderr.Bytes(), runErr, liveSessionID)
 	if res.WorkerSessionID != "" {
 		syncDesktop(res.WorkerSessionID, !syncedInitial)
+	}
+	if resumeID := strings.TrimSpace(cmd.WorkerSessionID); resumeID != "" {
+		// The stream does not say whether its usage covers only this turn.
+		res.Usage = resumedUsage(sessionsRoot(a.SessionsDir), resumeID, start)
 	}
 	return res, parseErr
 }

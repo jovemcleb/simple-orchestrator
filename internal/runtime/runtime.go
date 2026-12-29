@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -287,6 +288,7 @@ func buildWorkerEvent(cmd protocol.CommandEnvelope, res WorkerResult, runErr err
 		ArtifactRefs:         res.ArtifactRefs,
 		OccurredAt:           time.Now().UTC(),
 		Usage:                res.Usage,
+		Resumed:              strings.TrimSpace(cmd.WorkerSessionID) != "" || strings.TrimSpace(cmd.WorkerChat) != "",
 	}
 
 	if runErr != nil || res.Status == protocol.StatusFailed {
