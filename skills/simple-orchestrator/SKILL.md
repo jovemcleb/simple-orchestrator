@@ -82,6 +82,12 @@ Chat do worker:
 - Nos dois casos do Codex, **execute fora do sandbox** (peça aprovação ou escalação): dentro do sandbox a ponte não consegue gravar o estado em `%LOCALAPPDATA%\SimpleOrchestrator` nem abrir a janela do worker (`Access is denied`).
 - Se o chat atual já tiver muito contexto, sugira ao usuário delegar a partir de um chat novo e enxuto.
 
+### Várias delegações ao mesmo tempo
+
+- A ponte roda até 4 workers de cada provedor por vez; as demais esperam numa fila, sem gastar inferência e sem abrir janela. Se aparecer "Na fila" no `stderr`, avise o usuário e continue esperando como acima: **não** cancele nem repita a delegação.
+- Use uma `--run-key` ou `--task-id` diferente para cada tarefa. Só passe `--max-parallel` se o usuário pedir outro limite.
+- Não ponha dois workers para escrever nos mesmos arquivos ao mesmo tempo: a fila não protege os arquivos do projeto.
+
 ### Acompanhamento ao vivo (padrão)
 
 - **Nunca passe `--no-watch` nem `--watch-native=false` por conta própria.** Por padrão, toda delegação DEVE abrir a janela com a **tela interativa da CLI do worker** (`codex`, `agy -i` ou `claude`), já com a tarefa como primeiro prompt, para o usuário acompanhar ao vivo.

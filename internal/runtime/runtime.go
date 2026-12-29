@@ -9,6 +9,7 @@ import (
 
 	"github.com/jovemcleb/simple-orchestrator/internal/monitor"
 	"github.com/jovemcleb/simple-orchestrator/internal/protocol"
+	"github.com/jovemcleb/simple-orchestrator/internal/queue"
 	"github.com/jovemcleb/simple-orchestrator/internal/store"
 )
 
@@ -34,6 +35,8 @@ type Engine struct {
 	closingRuns              map[string]bool
 	inferenceCallsDuringWait int
 	monitor                  *monitor.Monitor
+	queue                    *queue.Queue
+	onQueued                 func(msg string)
 }
 
 func NewEngine(st *store.Store, workers map[protocol.Provider]WorkerRunner) *Engine {
@@ -53,6 +56,37 @@ func (e *Engine) SetMonitor(m *monitor.Monitor) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.monitor = m
+}
+
+// SetQueue limits how many workers of each provider run at once. onQueued, if
+// not nil, is told once when a delegation has to wait for its turn.
+func (e *Engine) SetQueue(q *queue.Queue, onQueued func(msg string)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.queue, e.onQueued = q, onQueued
+}
+
+// waitTurn blocks until the provider has a free slot. No model is called (R06).
+func (e *Engine) waitTurn(ctx context.Context, provider protocol.Provider, live *monitor.Log) (release func(), err error) {
+	if e.queue == nil {
+		return func() {}, nil
+	}
+	var queuedAt time.Time
+	release, err = e.queue.Acquire(ctx, string(provider), func(limit int) {
+		queuedAt = time.Now()
+		msg := fmt.Sprintf("Na fila: o limite de %d worker(s) %s ao mesmo tempo foi atingido; a tarefa começa quando houver vaga.", limit, provider)
+		live.Line(msg)
+		if e.onQueued != nil {
+			e.onQueued(msg)
+		}
+	})
+	if err != nil {
+		return nil, fmt.Errorf("a tarefa não começou: %w", err)
+	}
+	if !queuedAt.IsZero() {
+		live.Line(fmt.Sprintf("Vaga liberada após %s na fila.", time.Since(queuedAt).Round(time.Second)))
+	}
+	return release, nil
 }
 
 func formatUsage(u *protocol.Usage) string {
@@ -128,6 +162,15 @@ func (e *Engine) Delegate(ctx context.Context, cmd protocol.CommandEnvelope) (pr
 			ctx = monitor.NewContext(ctx, live)
 		}
 	}
+
+	release, err := e.waitTurn(ctx, cmd.WorkerProvider, live)
+	if err != nil {
+		// The worker never ran, so no terminal event is recorded and the same
+		// attempt can be sent again.
+		live.Finish(string(protocol.StatusFailed), "", err.Error(), "", err)
+		return protocol.Event{}, false, err
+	}
+	defer release()
 
 	// Execute worker and wait via OS process/context without any LLM polling during wait (R06).
 	res, runErr := runner.RunTask(ctx, cmd)

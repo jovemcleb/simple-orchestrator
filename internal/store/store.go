@@ -3,6 +3,7 @@ package store
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jovemcleb/simple-orchestrator/internal/filelock"
 	"github.com/jovemcleb/simple-orchestrator/internal/protocol"
 )
 
@@ -78,6 +80,26 @@ func New(baseDir string) (*Store, error) {
 	return &Store{baseDir: baseDir}, nil
 }
 
+// lockTimeout is generous: the lock is only held for a few file operations.
+const lockTimeout = 30 * time.Second
+
+// lock protects the state files from this process and from other bridge
+// processes, since every delegation runs in its own process.
+func (s *Store) lock() (func(), error) {
+	s.mu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), lockTimeout)
+	defer cancel()
+	unlock, err := filelock.Acquire(ctx, filepath.Join(s.baseDir, "state.lock"))
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	return func() {
+		unlock()
+		s.mu.Unlock()
+	}, nil
+}
+
 func (s *Store) BaseDir() string { return s.baseDir }
 
 func (s *Store) runDir(runID string) string {
@@ -89,8 +111,11 @@ func (s *Store) keysPath() string {
 }
 
 func (s *Store) CreateOrGetRun(runKey, requestedRunID string, maestraProvider protocol.Provider, maestraSessionID, workspace string) (*RunSnapshot, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
 
 	if !protocol.ValidProvider(maestraProvider) {
 		return nil, false, fmt.Errorf("invalid maestra provider %q", maestraProvider)
@@ -152,8 +177,11 @@ func (s *Store) CreateOrGetRun(runKey, requestedRunID string, maestraProvider pr
 }
 
 func (s *Store) RecordBeforeSend(ev protocol.Event) (*OutboxEntry, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, false, err
+	}
+	defer unlock()
 
 	if err := ev.Validate(); err != nil {
 		return nil, false, err
@@ -199,8 +227,11 @@ func (s *Store) RecordBeforeSend(ev protocol.Event) (*OutboxEntry, bool, error) 
 }
 
 func (s *Store) UpdateDeliveryState(runID, dedupeKey string, newState protocol.DeliveryState) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	snap, err := s.loadSnapshotUnlocked(runID)
 	if err != nil {
@@ -220,8 +251,11 @@ func (s *Store) UpdateDeliveryState(runID, dedupeKey string, newState protocol.D
 }
 
 func (s *Store) UpdateRunState(runID string, state protocol.RunState, pendingQuestion string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	snap, err := s.loadSnapshotUnlocked(runID)
 	if err != nil {
@@ -234,14 +268,20 @@ func (s *Store) UpdateRunState(runID string, state protocol.RunState, pendingQue
 }
 
 func (s *Store) LoadSnapshot(runID string) (*RunSnapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	return s.loadSnapshotUnlocked(runID)
 }
 
 func (s *Store) RecoverRun(runID string) (*RunSnapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 
 	snap, err := s.loadSnapshotUnlocked(runID)
 	if err != nil {
