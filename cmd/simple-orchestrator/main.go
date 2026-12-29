@@ -268,13 +268,16 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 	}
 
 	var summaryPath string
+	var truncated bool
+	summaryBytes := len(ev.Summary)
 	if *resultFile != "" {
+		// The stored result keeps the full summary; collect shortens it.
 		summaryPath = summaryFilePath(*resultFile)
 	} else {
 		key := detachedKey(cmd.RunKey, ev.RunID, ev.TaskID, ev.AttemptID)
 		resPath, _ := detachedPaths(st.BaseDir(), key)
 		summaryPath = summaryFilePath(resPath)
-		_ = writeSummaryFile(summaryPath, ev.Summary, "")
+		ev.Summary, truncated = inlineSummary(summaryPath, ev.Summary)
 	}
 
 	out := map[string]any{
@@ -283,6 +286,10 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		"inference_calls_during_wait": eng.InferenceCallsDuringWait(),
 		"summary_file":                summaryPath,
 		"event":                       ev,
+	}
+	if truncated {
+		out["summary_truncated"] = true
+		out["summary_bytes"] = summaryBytes
 	}
 	_ = writeJSON(stdout, out)
 	if *resultFile == "" {

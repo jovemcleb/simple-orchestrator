@@ -33,6 +33,17 @@ func TestParseStreamJSONL(t *testing.T) {
 			wantErr:     false,
 		},
 		{
+			name: "only the final message is returned",
+			stdout: `{"type":"thread.started","thread_id":"01a15543-4df3-78b3-853e-3dd07a139b28"}
+{"type":"item.completed","item":{"type":"agent_message","text":"Vou ler o arquivo."}}
+{"type":"item.completed","item":{"type":"agent_message","text":"Resposta final"}}
+{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Resposta final"}}
+{"type":"turn.completed"}
+`,
+			wantStatus:  protocol.StatusSucceeded,
+			wantSummary: "Resposta final",
+		},
+		{
 			name: "text emitted but terminal event is turn.failed",
 			stdout: `{"type":"thread.started","thread_id":"01a15543-4df3-78b3-853e-3dd07a139b28"}
 {"type":"item.completed","item":{"type":"agent_message","text":"Partial answer"}}

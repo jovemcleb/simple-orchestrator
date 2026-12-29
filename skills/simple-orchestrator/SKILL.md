@@ -64,7 +64,7 @@ Chat do worker:
 
 - Para o sentido inverso (Antigravity delegando ao Codex), troque `--maestra-provider "antigravity"` e `--worker-provider "codex"`.
 - **Não passe `--timeout`** a menos que o usuário peça: a ponte espera o fim do primeiro turno do worker.
-- O resultado volta como JSON no `stdout` (código de saída `0`): confira `ok`, `event.summary`, `event.observed_model` e `inference_calls_during_wait` (deve ser `0`). Em falha (código `1`), leia `event.summary` no `stdout`; erros de validação saem como JSON no `stderr`. Apresente o resultado ao usuário neste chat.
+- O resultado volta como JSON no `stdout` (código de saída `0`): confira `ok`, `event.summary`, `event.observed_model` e `inference_calls_during_wait` (deve ser `0`). Se vier `"summary_truncated": true`, `event.summary` foi cortado em 16.000 bytes: leia no `summary_file` só o trecho que faltar para a tarefa, e avise o usuário se responder sem o texto completo. Em falha (código `1`), leia `event.summary` no `stdout`; erros de validação saem como JSON no `stderr`. Apresente o resultado ao usuário neste chat.
 
 ### Como esperar sem gastar inferência
 
@@ -77,7 +77,7 @@ Chat do worker:
      ```powershell
      & "$env:LOCALAPPDATA\Programs\simple-orchestrator\simple-orchestrator.exe" collect --run-key "<chave>" --task-id "task-01" --attempt-id "att-01"
      ```
-     Código `0`: o JSON é o mesmo do `delegate` síncrono (incluindo `summary_file`, um `.summary.md` em texto limpo). Se o retorno for grande ou o terminal truncar o JSON, use `collect ... --summary-only` ou leia diretamente o arquivo `summary_file` (`<chave>__<task>__<attempt>.summary.md`) com o leitor de arquivos para obter o texto integral sem escape JSON. Código `1`: falha, leia `event.summary` ou `error`. Código `3`: o worker ainda está trabalhando; avise o usuário e encerre o turno de novo, sem repetir a consulta.
+     Código `0`: o JSON é o mesmo do `delegate` síncrono (incluindo `summary_file`, um `.summary.md` em texto limpo). Se o terminal truncar o JSON, leia o `summary_file` com o leitor de arquivos. Código `1`: falha, leia `event.summary` ou `error`. Código `3`: o worker ainda está trabalhando; avise o usuário e encerre o turno de novo, sem repetir a consulta.
 - **Codex síncrono** (só se o usuário pedir para esperar no chat): rode sem `--detach`. Abra o comando com `yield_time_ms: 30000` e, enquanto ele roda, use apenas `write_stdin` vazio (`chars: ""`) com `yield_time_ms: 300000`. Entre uma consulta e outra, não escreva mensagens nem rode outros comandos.
 - Nos dois casos do Codex, **execute fora do sandbox** (peça aprovação ou escalação): dentro do sandbox a ponte não consegue gravar o estado em `%LOCALAPPDATA%\SimpleOrchestrator` nem abrir a janela do worker (`Access is denied`).
 - Se o chat atual já tiver muito contexto, sugira ao usuário delegar a partir de um chat novo e enxuto.

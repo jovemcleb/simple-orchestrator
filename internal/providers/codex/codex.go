@@ -246,7 +246,7 @@ func ParseStreamJSONL(stdout, stderr []byte, exitErr error, fallbackSessionID st
 		ObservedModel:   "unknown",
 	}
 
-	var messages []string
+	var lastMessage string // earlier messages are progress notes, not the answer
 	var turnCompleted bool
 	var turnFailedMsg string
 
@@ -270,19 +270,24 @@ func ParseStreamJSONL(stdout, stderr []byte, exitErr error, fallbackSessionID st
 		switch ev.Type {
 		case "item.completed":
 			if ev.Item != nil && (ev.Item.Type == "agent_message" || ev.Item.Type == "message") {
-				if strings.TrimSpace(ev.Item.Text) != "" {
-					messages = append(messages, strings.TrimSpace(ev.Item.Text))
-				}
-				for _, c := range ev.Item.Content {
-					if strings.TrimSpace(c.Text) != "" {
-						messages = append(messages, strings.TrimSpace(c.Text))
+				text := strings.TrimSpace(ev.Item.Text)
+				if text == "" {
+					var parts []string
+					for _, c := range ev.Item.Content {
+						if t := strings.TrimSpace(c.Text); t != "" {
+							parts = append(parts, t)
+						}
 					}
+					text = strings.Join(parts, "\n")
+				}
+				if text != "" {
+					lastMessage = text
 				}
 			}
 		case "event_msg":
 			if ev.Payload != nil && ev.Payload.Type == "task_complete" && strings.TrimSpace(ev.Payload.LastAgentMessage) != "" {
 				turnCompleted = true
-				messages = append(messages, strings.TrimSpace(ev.Payload.LastAgentMessage))
+				lastMessage = strings.TrimSpace(ev.Payload.LastAgentMessage)
 			}
 		case "turn.completed":
 			turnCompleted = true
@@ -311,7 +316,7 @@ func ParseStreamJSONL(stdout, stderr []byte, exitErr error, fallbackSessionID st
 		}
 	}
 
-	res.Summary = strings.Join(messages, "\n")
+	res.Summary = lastMessage
 
 	if turnFailedMsg != "" {
 		res.Status = protocol.StatusFailed
