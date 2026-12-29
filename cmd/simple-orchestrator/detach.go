@@ -284,7 +284,7 @@ func runCollect(args []string, stdout, stderr io.Writer) int {
 			"status":     "running",
 			"pid":        p.PID,
 			"started_at": p.StartedAt,
-			"message":    "O worker ainda está trabalhando. Não fique consultando: encerre o turno e aguarde a notificação.",
+			"message":    "A tarefa ainda está na fila ou em execução. Não fique consultando: encerre o turno e aguarde a notificação.",
 		})
 		return exitStillRunning
 	}

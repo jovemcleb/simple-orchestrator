@@ -12,43 +12,14 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/jovemcleb/simple-orchestrator/internal/filelock"
 )
 
 const (
 	mcpLockSuffix   = ".myo.lock"
 	mcpBackupSuffix = ".myo-backup"
-	lockDeniedGrace = 2 * time.Second
 )
-
-// errLockBusy means another live process holds the MCP lock.
-var errLockBusy = errors.New("MCP lock is held by another process")
-
-func acquireInterProcessLock(ctx context.Context, lockPath string) (func(), error) {
-	var deniedSince time.Time
-	for {
-		unlock, err := tryLock(lockPath)
-		if err == nil {
-			return unlock, nil
-		}
-		// Windows answers "access denied" for a moment while the previous lock file
-		// is being deleted. Only a denial that persists is a real permission error.
-		denied := errors.Is(err, os.ErrPermission)
-		if !denied {
-			deniedSince = time.Time{}
-		} else if deniedSince.IsZero() {
-			deniedSince = time.Now()
-		}
-		transient := denied && time.Since(deniedSince) < lockDeniedGrace
-		if !errors.Is(err, errLockBusy) && !transient {
-			return nil, fmt.Errorf("failed to create MCP lock %q: %w", lockPath, err)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("timed out waiting for inter-process MCP lock %q: %w", lockPath, ctx.Err())
-		case <-time.After(25 * time.Millisecond):
-		}
-	}
-}
 
 // IsolateGlobalMCPConfig empties mcpServers until restore is called. The original
 // bytes are saved next to the config first, so a crash in between can be undone
@@ -58,7 +29,7 @@ func IsolateGlobalMCPConfig(ctx context.Context, configPath string) (shaBefore s
 	if strings.TrimSpace(configPath) == "" {
 		return "", noop, nil
 	}
-	unlock, err := acquireInterProcessLock(ctx, configPath+mcpLockSuffix)
+	unlock, err := filelock.Acquire(ctx, configPath+mcpLockSuffix)
 	if err != nil {
 		return "", nil, err
 	}
@@ -112,8 +83,8 @@ func RecoverGlobalMCPConfig(configPath string) error {
 	if _, err := os.Stat(configPath + mcpBackupSuffix); errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	unlock, err := tryLock(configPath + mcpLockSuffix)
-	if errors.Is(err, errLockBusy) {
+	unlock, err := filelock.TryLock(configPath + mcpLockSuffix)
+	if errors.Is(err, filelock.ErrBusy) {
 		return nil
 	}
 	if err != nil {

@@ -161,11 +161,20 @@ Principais opções do `delegate` (veja todas com `simple-orchestrator delegate 
 | `--worker-chat-title` | Título do chat novo. |
 | `--timeout` | Limite em segundos (padrão: sem limite; espera o fim do turno). |
 | `--auto-ack` | Confirma o recebimento automaticamente. |
+| `--max-parallel` | Quantos workers de cada provedor podem rodar ao mesmo tempo (padrão: `4`; `0` = sem limite). Aceita um número ou uma lista, como `codex=2,antigravity=4`. |
 | `--detach` | Roda a delegação num processo oculto em segundo plano e devolve na hora o comando `collect`. Quando o worker termina, aparece uma notificação do Windows. Exige `--run-key` ou `--run-id`. |
 
 O JSON de resposta traz `ok`, `event.summary` (a resposta do worker), `event.observed_model`, `event.usage` e `inference_calls_during_wait`, que deve ser sempre `0`: a ponte espera sem chamar nenhum modelo.
 
 Para não encher o contexto do chat, `event.summary` vai até 16.000 bytes. Acima disso ele é cortado, com um aviso no fim, e o JSON traz `summary_truncated: true` e `summary_bytes` (tamanho original). O texto completo fica sempre em `summary_file`.
+
+### Várias delegações ao mesmo tempo
+
+Até 4 workers de cada provedor rodam juntos. As delegações seguintes esperam numa fila, por ordem de chegada, sem chamar nenhum modelo e sem abrir janela até haver vaga. A ponte avisa que a tarefa está na fila pelo `stderr` ou, com `--detach`, por uma notificação. O `--timeout` só começa a contar quando o worker inicia.
+
+Mude o limite numa delegação com `--max-parallel`, ou em todas com a variável `SIMPLE_ORCHESTRATOR_MAX_PARALLEL` (mesmo formato). A vaga é liberada quando o turno do worker termina ou se a ponte cair; a janela que continua aberta depois não ocupa vaga.
+
+Se um worker delegar a outro do mesmo provedor, os dois ocupam vaga. Com limite baixo, as tarefas de cima podem ocupar todas as vagas e esperar para sempre pelas de baixo: nesse caso, aumente o limite ou use `0`.
 
 ### Delegar sem esperar (`--detach`)
 

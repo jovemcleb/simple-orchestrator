@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/jovemcleb/simple-orchestrator/internal/monitor"
@@ -18,6 +19,7 @@ import (
 	"github.com/jovemcleb/simple-orchestrator/internal/providers/claude"
 	"github.com/jovemcleb/simple-orchestrator/internal/providers/codex"
 	"github.com/jovemcleb/simple-orchestrator/internal/providers/copilot"
+	"github.com/jovemcleb/simple-orchestrator/internal/queue"
 	"github.com/jovemcleb/simple-orchestrator/internal/runtime"
 	"github.com/jovemcleb/simple-orchestrator/internal/store"
 )
@@ -175,6 +177,7 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 	fs.BoolVar(&noWatch, "no-watch", false, "Open no window at all: workers run headless with the structured stream (the live log is still written)")
 	fs.BoolVar(&nativeWatch, "watch-native", true, "Open the worker's interactive CLI screen in its own window with the task as the first prompt; the bridge returns when that turn ends (validated from the CLI's session files) and the window stays open. Use --watch-native=false for the headless worker plus the read-only follow-along log terminal. Closing the window before the turn ends aborts the task")
 
+	maxParallel := fs.String("max-parallel", "", "Workers allowed to run at once, per provider; extra delegations wait in a queue. A number for every provider or a list such as codex=2,antigravity=4 (0 = no limit). Default: $"+queue.EnvVar+" or "+strconv.Itoa(queue.DefaultLimit))
 	detach := fs.Bool("detach", false, "Run the delegation in a hidden background process and return at once; a Windows notification announces the end and `collect` returns the result. Requires --run-key or --run-id")
 	resultFile := fs.String("result-file", "", "Internal: file where a detached delegation writes its JSON result")
 	notify := fs.Bool("notify", false, "Show a Windows notification when the delegation ends (set automatically by --detach)")
@@ -234,6 +237,16 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		},
 	}
 
+	limitSpec := strings.TrimSpace(*maxParallel)
+	if limitSpec == "" {
+		limitSpec = os.Getenv(queue.EnvVar)
+	}
+	limits, err := queue.ParseLimits(limitSpec)
+	if err != nil {
+		writeErrorJSON(stderr, err)
+		return 2
+	}
+
 	if *detach {
 		if cmd.RunKey == "" && cmd.RunID == "" {
 			writeErrorJSON(stderr, errors.New("--detach requires --run-key or --run-id so collect can find the result"))
@@ -257,6 +270,15 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		writeErrorJSON(stderr, err)
 		return 1
 	}
+
+	eng.SetQueue(queue.New(st.BaseDir(), limits), func(msg string) {
+		// A detached run has no terminal, and its stderr is kept for the JSON error.
+		if *resultFile == "" {
+			fmt.Fprintln(stderr, msg)
+		} else if *notify {
+			_ = notifier(fmt.Sprintf("Simple Orchestrator: %s na fila", cmd.TaskID), msg)
+		}
+	})
 
 	ev, duplicate, err := eng.Delegate(ctx, cmd)
 	if err != nil {
