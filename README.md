@@ -69,7 +69,7 @@ Depois, **reinicie o Codex, o Antigravity e o Claude Code** para eles carregarem
 Num terminal **novo** (para o PATH atualizado valer):
 
 ```powershell
-simple-orchestrator version   # deve mostrar a versão, ex.: simple-orchestrator v0.4.1
+simple-orchestrator version   # deve mostrar a versão, ex.: simple-orchestrator v0.5.0
 codex --version
 agy --version
 ```
