@@ -1,5 +1,7 @@
 # Simple Orchestrator
 
+![Simple Orchestrator: Codex, Antigravity e Claude Code ligados pela ponte. Agentes de IA trabalhando juntos.](docs/assets/banner.webp)
+
 Delegue tarefas entre o **Codex**, o **Antigravity** e o **Claude Code** na sua máquina e acompanhe o outro agente trabalhando **ao vivo**, na tela da própria CLI. Quando ele termina, o resultado volta para o chat que pediu.
 
 ```text
@@ -275,3 +277,5 @@ Quer adicionar o OpenCode ou outra CLI? Leia o [CONTRIBUTING.md](CONTRIBUTING.md
 ## Licença
 
 [MIT](LICENSE). As skills de terceiros em `.agents/skills/` mantêm as licenças originais (veja os arquivos `LICENSE` de cada uma).
+
+Projeto independente, sem vínculo com a OpenAI, o Google ou a Anthropic. Codex, Antigravity, Claude Code e seus logotipos pertencem às respectivas empresas.
