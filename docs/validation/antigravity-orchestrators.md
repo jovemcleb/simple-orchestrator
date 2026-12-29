@@ -58,3 +58,14 @@ A busca por chats novos passou a pular as pastas de `brain/` modificadas antes d
 | commit `1e35f99` | `gemini-helium-low`, ler `go.mod` | 9,9 s | 0,23 s (~2% de um núcleo) | Passou em 14 s; CPU total 0,39 s |
 
 As tarefas e os modelos são diferentes: compare o uso de CPU por segundo, não a duração. O tempo até o `agy` criar a conversa não depende desta correção.
+
+## Limite do resumo devolvido (28/12/2026)
+
+Binário do commit `9a449b7`, Windows, janela interativa, `delegate` síncrono, `gemini-helium-low`, `--read-only`. Tarefa: escrever 400 linhas numeradas e uma linha final.
+
+| Onde | Tamanho | Conteúdo |
+| --- | --- | --- |
+| `event.summary` | 15.952 bytes | Até a linha 324, mais o aviso de corte |
+| `summary_file` | 19.613 bytes | As 400 linhas, em ordem, e a linha final |
+
+O JSON trouxe `summary_truncated: true` e `summary_bytes: 19612` (o arquivo termina com uma quebra de linha a mais). O modelo observado foi o pedido, e a delegação terminou em 49 s. `collect` só atende delegações com `--detach`; nesse modo, o corte foi testado apenas com resultado fictício.
