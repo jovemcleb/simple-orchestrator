@@ -67,3 +67,18 @@ Na primeira tarefa, o Claude gravou 3 linhas para 2 mensagens; cada mensagem foi
 - As maestras foram as CLIs (`codex exec`, `agy -p`), não as UIs Codex Desktop e Antigravity IDE. Os mecanismos testados (sandbox do Codex, `run_command`/job do AGY) são os mesmos que as UIs usam para comandos, mas a validação visual nas UIs continua como gate próprio (T12).
 - O que o usuário digitar na janela depois do primeiro turno não entra no resultado.
 - Uso de tokens só era informado em chats novos (os contadores são cumulativos por sessão). Desde 29/12/2026 a ponte informa também o do turno retomado.
+
+## Worktree e dependências (29/12/2026)
+
+Binário compilado da branch `feat/worktree-and-dependencies`, janelas interativas, repositório descartável com uma mudança não commitada em `config.txt`. As três tarefas foram disparadas juntas, com `--worktree`; as duas últimas com `--depends-on versao`.
+
+| Tarefa | Worker | Modelo observado | Total desde o disparo | Resultado |
+| --- | --- | --- | --- | --- |
+| `versao` | Antigravity | `gemini-helium-low` | 28 s | Patch só com `versao=2` |
+| `extra` | Claude | `claude-sonnet-5-6` | 76 s | Patch só com `extra=ok` |
+| `nome` | Codex | `gpt-6.1-sol` | 187 s | Patch só com `nome=mercado` |
+
+- `extra` e `nome` só começaram depois do fim de `versao` e repetiram a palavra-chave que só existia na resposta dela.
+- A mudança não commitada apareceu nas três cópias; o arquivo original ficou intacto.
+- Os três patches mexem em linhas vizinhas: depois de aplicar o primeiro, `git apply` recusou os outros sem alterar o arquivo.
+- No Codex, passou cerca de 1 min entre abrir a janela e começar a sessão. O `config.toml` dele ganhou `trust_level = "trusted"` para a pasta do repositório original, e não para a do worktree; o provável é que a janela tenha esperado a resposta à pergunta de confiança.

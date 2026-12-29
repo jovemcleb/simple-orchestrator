@@ -87,6 +87,10 @@ Chat do worker:
 - A ponte roda até 4 workers de cada provedor por vez; as demais esperam numa fila, sem gastar inferência e sem abrir janela. Se aparecer "Na fila" no `stderr`, avise o usuário e continue esperando como acima: **não** cancele nem repita a delegação.
 - Use uma `--run-key` ou `--task-id` diferente para cada tarefa. Só passe `--max-parallel` se o usuário pedir outro limite.
 - Não ponha dois workers para escrever nos mesmos arquivos ao mesmo tempo: a fila não protege os arquivos do projeto.
+- **Workers que editam arquivos em paralelo**: passe `--worktree`. Cada um trabalha numa cópia git isolada, com as mudanças não commitadas do projeto, mas sem os arquivos ignorados (`node_modules`, `.env`). Não use em tarefas somente leitura nem junto com `--worker-session`, `--worker-chat` ou `--worker-project`.
+  - As mudanças voltam em `event.worktree` (`changed`, `diff_stat`, `patch_file`, `path`, `branch`, `repo`); **elas ainda não estão no projeto**. Diga isso ao usuário, revise o patch e só aplique com `git -C "<repo>" apply "<patch_file>"` se o pedido dele incluir alterar o projeto. Se o `apply` recusar por conflito, explique; não force.
+  - Se vier `event.worktree.error`, o trabalho está na pasta `path`. Não apague o worktree sem o usuário pedir.
+- **Tarefa que precisa do resultado de outra**: use o mesmo `--run-key`, `--task-id` diferentes e `--depends-on "<task-id>"` (lista separada por vírgula). Dispare todas de uma vez; a ponte espera sem gastar inferência e põe os resultados no prompt da tarefa seguinte. Se uma dependência falhar, as seguintes falham sem rodar: repita com outro `--attempt-id`.
 
 ### Acompanhamento ao vivo (padrão)
 

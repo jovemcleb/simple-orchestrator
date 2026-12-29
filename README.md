@@ -162,6 +162,8 @@ Principais opções do `delegate` (veja todas com `simple-orchestrator delegate 
 | `--timeout` | Limite em segundos (padrão: sem limite; espera o fim do turno). |
 | `--auto-ack` | Confirma o recebimento automaticamente. |
 | `--max-parallel` | Quantos workers de cada provedor podem rodar ao mesmo tempo (padrão: `4`; `0` = sem limite). Aceita um número ou uma lista, como `codex=2,antigravity=4`. |
+| `--worktree` | Roda o worker numa cópia isolada do projeto e devolve as mudanças como patch. Veja [Cópia isolada](#cópia-isolada---worktree). |
+| `--depends-on` | Tarefas da mesma execução que precisam terminar com sucesso antes desta, separadas por vírgula. Veja [Tarefas em sequência](#tarefas-em-sequência---depends-on). |
 | `--detach` | Roda a delegação num processo oculto em segundo plano e devolve na hora o comando `collect`. Quando o worker termina, aparece uma notificação do Windows. Exige `--run-key` ou `--run-id`. |
 
 O JSON de resposta traz `ok`, `event.summary` (a resposta do worker), `event.observed_model`, `event.usage` e `inference_calls_during_wait`, que deve ser sempre `0`: a ponte espera sem chamar nenhum modelo.
@@ -177,6 +179,36 @@ Até 4 workers de cada provedor rodam juntos. As delegações seguintes esperam 
 Mude o limite numa delegação com `--max-parallel`, ou em todas com a variável `SIMPLE_ORCHESTRATOR_MAX_PARALLEL` (mesmo formato). A vaga é liberada quando o turno do worker termina ou se a ponte cair; a janela que continua aberta depois não ocupa vaga.
 
 Se um worker delegar a outro do mesmo provedor, os dois ocupam vaga. Com limite baixo, as tarefas de cima podem ocupar todas as vagas e esperar para sempre pelas de baixo: nesse caso, aumente o limite ou use `0`.
+
+### Cópia isolada (`--worktree`)
+
+Com `--worktree`, o worker trabalha num [git worktree](https://git-scm.com/docs/git-worktree) próprio, em `<estado>/worktrees/`, e a sua pasta não é alterada. Assim, vários workers podem editar os mesmos arquivos ao mesmo tempo. A cópia parte do estado atual do projeto, com as mudanças ainda não commitadas e os arquivos novos. **Arquivos ignorados pelo git não vão junto**: `node_modules`, `.env` e afins precisam ser recriados na cópia, se a tarefa depender deles.
+
+O resultado vem em `event.worktree`: `path`, `branch`, `changed`, `diff_stat` e `patch_file`. Se algo impedir a coleta das mudanças, `error` diz o motivo, e o trabalho continua na pasta `path`. Para trazer as mudanças para o projeto:
+
+```powershell
+git -C "<repo>" apply "<patch_file>"
+```
+
+O `git apply` aplica tudo ou nada: se o projeto mudou nas mesmas linhas ou em linhas vizinhas, ele recusa sem alterar arquivos. Isso vale também entre os patches de dois workers. Depois de aproveitar o resultado e fechar a janela do worker, remova a cópia:
+
+```powershell
+git -C "<repo>" worktree remove --force "<path>"
+```
+
+```powershell
+git -C "<repo>" branch -D "<branch>"
+```
+
+A ponte só apaga sozinha uma cópia sem mudanças, e apenas nos modos sem tela; com a janela aberta, a pasta ainda está em uso. O projeto precisa ser um repositório git com pelo menos um commit. Na primeira vez num projeto, a CLI do worker pode perguntar na janela se você confia na pasta; a tarefa espera a resposta. `--worktree` sempre cria um chat novo; para continuar esse chat depois, passe a pasta do worktree em `--workspace`, sem `--worktree`.
+
+### Tarefas em sequência (`--depends-on`)
+
+`--depends-on "analise,testes"` faz a tarefa esperar as tarefas `analise` e `testes` da mesma execução (mesmo `--run-key`). Você pode disparar todas de uma vez: a espera não chama nenhum modelo, não abre janela e não ocupa vaga na fila. Quando elas terminam com sucesso, os resultados entram no prompt da nova tarefa, até 16.000 bytes somados, com o caminho do texto completo se algum for cortado.
+
+- Se uma dependência falhar, a tarefa falha sem rodar, e as que dependem dela também. Depois de corrigir, delegue de novo com outro `--attempt-id`.
+- Se a dependência não estiver em andamento nem tiver resultado em 30 s, a ponte recusa a tarefa; isso costuma ser um `--task-id` errado.
+- As mudanças feitas em `--worktree` por uma dependência **não** aparecem na pasta da tarefa seguinte. Ela recebe os caminhos do worktree e do patch.
 
 ### Delegar sem esperar (`--detach`)
 

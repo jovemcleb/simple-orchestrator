@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/jovemcleb/simple-orchestrator/internal/queue"
 	"github.com/jovemcleb/simple-orchestrator/internal/runtime"
 	"github.com/jovemcleb/simple-orchestrator/internal/store"
+	"github.com/jovemcleb/simple-orchestrator/internal/worktree"
 )
 
 func main() {
@@ -178,6 +180,8 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 	fs.BoolVar(&nativeWatch, "watch-native", true, "Open the worker's interactive CLI screen in its own window with the task as the first prompt; the bridge returns when that turn ends (validated from the CLI's session files) and the window stays open. Use --watch-native=false for the headless worker plus the read-only follow-along log terminal. Closing the window before the turn ends aborts the task")
 
 	maxParallel := fs.String("max-parallel", "", "Workers allowed to run at once, per provider; extra delegations wait in a queue. A number for every provider or a list such as codex=2,antigravity=4 (0 = no limit). Default: $"+queue.EnvVar+" or "+strconv.Itoa(queue.DefaultLimit))
+	isolate := fs.Bool("worktree", false, "Run the worker in its own git worktree, a copy of the workspace with its uncommitted changes (ignored files stay out). The workspace is not touched; event.worktree returns the changes as a patch. Starts a new chat")
+	dependsOn := fs.String("depends-on", "", "Comma-separated task IDs of the same run (same --run-key) that must succeed first; their results are added to this task's prompt")
 	detach := fs.Bool("detach", false, "Run the delegation in a hidden background process and return at once; a Windows notification announces the end and `collect` returns the result. Requires --run-key or --run-id")
 	resultFile := fs.String("result-file", "", "Internal: file where a detached delegation writes its JSON result")
 	notify := fs.Bool("notify", false, "Show a Windows notification when the delegation ends (set automatically by --detach)")
@@ -235,6 +239,12 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 			Acceptance:  strings.TrimSpace(*acceptance),
 			Prompt:      strings.TrimSpace(*prompt),
 		},
+		Worktree: *isolate,
+	}
+	for _, dep := range strings.Split(*dependsOn, ",") {
+		if dep = strings.TrimSpace(dep); dep != "" && !slices.Contains(cmd.DependsOn, dep) {
+			cmd.DependsOn = append(cmd.DependsOn, dep)
+		}
 	}
 
 	limitSpec := strings.TrimSpace(*maxParallel)
@@ -245,6 +255,13 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 	if err != nil {
 		writeErrorJSON(stderr, err)
 		return 2
+	}
+
+	if cmd.Worktree {
+		if err := worktree.Check(ctx, cmd.Workspace); err != nil {
+			writeErrorJSON(stderr, err)
+			return 1
+		}
 	}
 
 	if *detach {
@@ -276,9 +293,16 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		if *resultFile == "" {
 			fmt.Fprintln(stderr, msg)
 		} else if *notify {
-			_ = notifier(fmt.Sprintf("Simple Orchestrator: %s na fila", cmd.TaskID), msg)
+			_ = notifier(fmt.Sprintf("Simple Orchestrator: %s em espera", cmd.TaskID), msg)
 		}
 	})
+
+	eng.SetRemoveUnchangedWorktrees(noWatch || !nativeWatch)
+	summaryPathFor := func(runKey, runID, taskID, attemptID string) string {
+		resPath, _ := detachedPaths(st.BaseDir(), detachedKey(runKey, runID, taskID, attemptID))
+		return summaryFilePath(resPath)
+	}
+	eng.SetSummaryPath(summaryPathFor)
 
 	ev, duplicate, err := eng.Delegate(ctx, cmd)
 	if err != nil {
@@ -296,9 +320,7 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		// The stored result keeps the full summary; collect shortens it.
 		summaryPath = summaryFilePath(*resultFile)
 	} else {
-		key := detachedKey(cmd.RunKey, ev.RunID, ev.TaskID, ev.AttemptID)
-		resPath, _ := detachedPaths(st.BaseDir(), key)
-		summaryPath = summaryFilePath(resPath)
+		summaryPath = summaryPathFor(cmd.RunKey, ev.RunID, ev.TaskID, ev.AttemptID)
 		ev.Summary, truncated = inlineSummary(summaryPath, ev.Summary)
 	}
 
