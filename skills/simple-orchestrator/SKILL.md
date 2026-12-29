@@ -43,6 +43,12 @@ Chat do worker:
 - **Continuar um chat existente**: passe `--worker-project "<projeto>"` e `--worker-chat "<nome do chat>"`, ou `--worker-session "<ID>"`. O chat **não pode estar aberto em outro lugar**: no Codex, feche-o no Codex Desktop, no VS Code ou em outra janela do Codex (o Codex só permite um app por conversa); no Antigravity, feche outras janelas do `agy` e a conversa na IDE (duas instâncias sobrescrevem o histórico). A ponte recusa na hora quando detecta isso; explique ao usuário o que fechar.
 - **Criar um chat novo** (padrão): omita esses campos e, se quiser, passe `--worker-chat-title "<título>"`. A ponte registra o chat no histórico do Codex ou do Antigravity. No Codex Desktop, o chat novo só aparece na barra lateral depois de recarregar o app.
 
+Qual dos dois usar (se o usuário escolheu, siga a escolha dele):
+
+- **Na dúvida, chat novo.** Contexto limpo mantém o worker focado, e abrir um chat custa pouco. O caro é reler arquivos: continuar só compensa quando evita isso.
+- **Continue o mesmo chat** para corrigir ou completar o que o worker acabou de fazer, ou para outra pergunta sobre os mesmos arquivos logo em seguida. Use `--worker-session` com o `event.source_session_id` do resultado anterior e um `--task-id` ou `--attempt-id` novo. A janela da tarefa anterior ainda segura o chat: peça ao usuário para fechá-la antes.
+- **Abra um chat novo** para outra tarefa ou módulo, para revisão independente (o worker não deve herdar as próprias conclusões), quando o chat ficou longo ou seguiu um caminho errado, quando os arquivos mudaram muito desde então e sempre com `--worktree`. Se algo do chat anterior importar, resuma em poucas linhas no `--prompt`.
+
 ## 3. Delegar e aguardar o retorno
 
 ```powershell
