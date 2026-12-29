@@ -164,7 +164,8 @@ Principais opções do `delegate` (veja todas com `simple-orchestrator delegate 
 | `--max-parallel` | Quantos workers de cada provedor podem rodar ao mesmo tempo (padrão: `4`; `0` = sem limite). Aceita um número ou uma lista, como `codex=2,antigravity=4`. |
 | `--worktree` | Roda o worker numa cópia isolada do projeto e devolve as mudanças como patch. Veja [Cópia isolada](#cópia-isolada---worktree). |
 | `--depends-on` | Tarefas da mesma execução que precisam terminar com sucesso antes desta, separadas por vírgula. Veja [Tarefas em sequência](#tarefas-em-sequência---depends-on). |
-| `--detach` | Roda a delegação num processo oculto em segundo plano e devolve na hora o comando `collect`. Quando o worker termina, aparece uma notificação do Windows. Exige `--run-key` ou `--run-id`. |
+| `--detach` | Roda a delegação num processo oculto em segundo plano e devolve na hora o comando `collect`. Quando o worker termina, aparece uma notificação do Windows e, se quem delegou foi o Codex, o chat é avisado. Exige `--run-key` ou `--run-id`. |
+| `--wake=false` | Com `--detach`, não avisa o chat do Codex no fim. Útil quando só outra tarefa (`--depends-on`) precisa do resultado. |
 
 O JSON de resposta traz `ok`, `event.summary` (a resposta do worker), `event.observed_model`, `event.usage` e `inference_calls_during_wait`, que deve ser sempre `0`: a ponte espera sem chamar nenhum modelo.
 
@@ -212,14 +213,17 @@ A ponte só apaga sozinha uma cópia sem mudanças, e apenas nos modos sem tela;
 
 ### Delegar sem esperar (`--detach`)
 
-O Codex não tem como ser acordado por um processo externo: enquanto o `delegate` roda, o chat precisa voltar ao modelo de tempos em tempos para continuar esperando, e cada retorno é uma chamada com todo o contexto do chat. Com `--detach`, o chat encerra o turno na hora e não gasta nada enquanto o worker trabalha:
+Enquanto um `delegate` comum roda, o chat do Codex precisa voltar ao modelo de tempos em tempos para continuar esperando, e cada retorno é uma chamada com todo o contexto do chat. Com `--detach`, o chat encerra o turno na hora e não gasta nada enquanto o worker trabalha:
 
 1. `delegate --detach ...` valida a tarefa, inicia a ponte em segundo plano e devolve `{"status": "dispatched", "collect": "..."}`.
 2. O worker trabalha normalmente (a janela ao vivo abre do mesmo jeito).
-3. No fim do turno, a ponte grava o resultado em `%LOCALAPPDATA%\SimpleOrchestrator\detached\` e mostra uma notificação do Windows.
-4. Você pede no chat "pegue o resultado", e o agente roda o `collect`, que devolve o mesmo JSON do `delegate` síncrono.
+3. No fim do turno, a ponte grava o resultado em `%LOCALAPPDATA%\SimpleOrchestrator\detached\` mostra uma notificação do Windows e envia uma mensagem curta ao chat do Codex que delegou, com `codex queue`.
+4. O chat começa um turno sozinho, em geral em menos de 30 s, e o agente roda o `collect`, que devolve o mesmo JSON do `delegate` síncrono.
 
-O retorno não é automático: é você quem avisa o chat. No Antigravity isso não é necessário, porque ele já acorda o chat quando um comando em segundo plano termina.
+- **A conversa precisa estar aberta no Codex.** Se estiver fechada, a mensagem deve ficar guardada até você abri-la. Se o chat estiver ocupado, ela espera o turno atual acabar.
+- **A mensagem aparece como se fosse sua** e leva só o nome da tarefa e o comando `collect`, nunca o texto do worker. Cada aviso é um turno do modelo.
+- **Sem aviso automático**, peça no chat "pegue o resultado". Isso vale para versões do Codex sem `codex queue`, para `--maestra-session` que não seja o ID real da conversa e para `--wake=false`. O campo `wakes_chat` da resposta diz se a ponte vai tentar avisar; a notificação final diz se conseguiu.
+- No Antigravity e no Claude Code nada disso é necessário: eles já acordam o chat quando um comando em segundo plano termina.
 
 ## O que a ponte faz na sua máquina
 

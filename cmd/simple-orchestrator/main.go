@@ -183,6 +183,7 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 	isolate := fs.Bool("worktree", false, "Run the worker in its own git worktree, a copy of the workspace with its uncommitted changes (ignored files stay out). The workspace is not touched; event.worktree returns the changes as a patch. Starts a new chat")
 	dependsOn := fs.String("depends-on", "", "Comma-separated task IDs of the same run (same --run-key) that must succeed first; their results are added to this task's prompt")
 	detach := fs.Bool("detach", false, "Run the delegation in a hidden background process and return at once; a Windows notification announces the end and `collect` returns the result. Requires --run-key or --run-id")
+	wake := fs.Bool("wake", true, "With --detach and a Codex maestra, send a short message to the calling chat when the delegation ends, so it reads the result by itself. Use --wake=false for a task whose result only another task needs")
 	resultFile := fs.String("result-file", "", "Internal: file where a detached delegation writes its JSON result")
 	notify := fs.Bool("notify", false, "Show a Windows notification when the delegation ends (set automatically by --detach)")
 
@@ -197,7 +198,16 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 		var outBuf, errBuf bytes.Buffer
 		stdout, stderr = &outBuf, &errBuf
 		defer func() {
-			code = finishDetached(*resultFile, code, outBuf.Bytes(), errBuf.Bytes(), *notify, strings.TrimSpace(*taskID))
+			var wakeChat func() error
+			session := strings.TrimSpace(*maestraSession)
+			if *notify && *wake && canWakeChat(protocol.Provider(strings.TrimSpace(*maestraProvider)), session) {
+				wakeChat = func() error {
+					task := strings.TrimSpace(*taskID)
+					return chatWaker(*codexCLI, session, wakeMessage(task,
+						collectCommand(strings.TrimSpace(*runKey), strings.TrimSpace(*runID), task, strings.TrimSpace(*attemptID), filepath.Dir(filepath.Dir(*resultFile)))))
+				}
+			}
+			code = finishDetached(*resultFile, code, outBuf.Bytes(), errBuf.Bytes(), *notify, strings.TrimSpace(*taskID), wakeChat)
 		}()
 	}
 
@@ -279,7 +289,7 @@ func runDelegate(ctx context.Context, args []string, stdout, stderr io.Writer, c
 			return 1
 		}
 		key := detachedKey(cmd.RunKey, cmd.RunID, cmd.TaskID, cmd.AttemptID)
-		return spawnDetached(args, st.BaseDir(), key, collectCommand(cmd.RunKey, cmd.RunID, cmd.TaskID, cmd.AttemptID, *stateDir), stdout, stderr)
+		return spawnDetached(args, st.BaseDir(), key, collectCommand(cmd.RunKey, cmd.RunID, cmd.TaskID, cmd.AttemptID, st.BaseDir()), *wake && canWakeChat(cmd.MaestraProvider, cmd.MaestraSessionID), stdout, stderr)
 	}
 
 	eng, st, err := buildEngine(*stateDir, *agyCLI, *codexCLI, *mcpConfig, *skipMCP, customWorkers)

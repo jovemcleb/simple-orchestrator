@@ -21,6 +21,7 @@ func init() {
 	}
 	notifier = func(string, string) error { return nil }
 	processAlive = func(int) bool { return false }
+	chatWaker = func(string, string, string) error { return errors.New("chatWaker not stubbed in this test") }
 }
 
 type failingCLIWorker struct{}
@@ -33,12 +34,20 @@ type detachHarness struct {
 	childArgs []string
 	alive     map[int]bool
 	notes     []string
+	wakes     []string
+	wakeErr   error
 }
 
 func newDetachHarness(t *testing.T) *detachHarness {
 	h := &detachHarness{alive: map[int]bool{}}
-	prevStart, prevNotify, prevAlive := detachedStarter, notifier, processAlive
-	t.Cleanup(func() { detachedStarter, notifier, processAlive = prevStart, prevNotify, prevAlive })
+	prevStart, prevNotify, prevAlive, prevWaker := detachedStarter, notifier, processAlive, chatWaker
+	t.Cleanup(func() {
+		detachedStarter, notifier, processAlive, chatWaker = prevStart, prevNotify, prevAlive, prevWaker
+	})
+	chatWaker = func(_, thread, message string) error {
+		h.wakes = append(h.wakes, thread+" | "+message)
+		return h.wakeErr
+	}
 	detachedStarter = func(_ string, args []string, _ string) (int, string, error) {
 		h.childArgs = append([]string(nil), args...)
 		h.alive[4242] = true

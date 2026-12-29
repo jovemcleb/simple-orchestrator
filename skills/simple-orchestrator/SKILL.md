@@ -70,16 +70,17 @@ Chat do worker:
 
 - **Antigravity (sem `--detach`)**: rode `delegate` normalmente (sem `--detach`). Se o `run_command` passar o comando para segundo plano após 10s, **encerre o turno** sem consultar status nem rodar outros comandos; o Antigravity **acorda o chat automaticamente** com a saída assim que o worker terminar, sem o usuário precisar pedir `collect`.
 - **Claude Code (sem `--detach`)**: rode `delegate` em segundo plano pela ferramenta Bash/PowerShell (`run_in_background`) **sem `--detach`** e encerre o turno; o Claude Code é avisado automaticamente quando o processo terminar.
-- **Codex (padrão: `--detach`)**: o Codex não pode ser acordado por um processo externo. Enquanto um comando roda, o shell devolve o controle ao modelo a cada `yield_time_ms`, e **cada retorno é uma chamada completa ao modelo com todo o contexto do chat**. Por isso, delegue desacoplado:
+- **Codex (padrão: `--detach`)**: enquanto um comando roda, o shell devolve o controle ao modelo a cada `yield_time_ms`, e **cada retorno é uma chamada completa ao modelo com todo o contexto do chat**. Por isso, delegue desacoplado:
   1. Acrescente `--detach` ao comando acima (com `--run-key`). Ele valida a tarefa, inicia a ponte em segundo plano e responde em segundos com `"status": "dispatched"`, `"summary_file"` e o comando `collect`.
-  2. Diga ao usuário que o worker está trabalhando na janela dele, que uma notificação do Windows avisará o fim e que ele deve pedir "pegue o resultado". Mostre o comando `collect`. **Encerre o turno**: não consulte o status, não espere, não rode outros comandos.
-  3. Quando o usuário pedir o resultado, rode uma única vez:
+  2. Diga ao usuário que o worker está trabalhando na janela dele. Com `"wakes_chat": true`, este chat recebe sozinho uma mensagem `[Simple Orchestrator]` quando o worker terminar, desde que a conversa continue aberta no Codex. Com `false`, uma notificação do Windows avisa o fim e o usuário deve pedir "pegue o resultado". Mostre o comando `collect`. **Encerre o turno**: não consulte o status, não espere, não rode outros comandos.
+  3. Quando a mensagem `[Simple Orchestrator]` chegar ou o usuário pedir o resultado, rode uma única vez (se já apresentou esse resultado, não rode de novo) o comando `collect` que veio na mensagem ou na resposta do `delegate`. Mantenha o `--state-dir`: no sandbox do Codex Desktop, `%LOCALAPPDATA%` aponta para outra pasta, e sem ele o resultado não é encontrado. Com ele, o `collect` funciona dentro do sandbox:
      ```powershell
-     & "$env:LOCALAPPDATA\Programs\simple-orchestrator\simple-orchestrator.exe" collect --run-key "<chave>" --task-id "task-01" --attempt-id "att-01"
+     & "$env:LOCALAPPDATA\Programs\simple-orchestrator\simple-orchestrator.exe" collect --run-key "<chave>" --task-id "task-01" --attempt-id "att-01" --state-dir "<pasta que veio no comando>"
      ```
      Código `0`: o JSON é o mesmo do `delegate` síncrono (incluindo `summary_file`, um `.summary.md` em texto limpo). Se o terminal truncar o JSON, leia o `summary_file` com o leitor de arquivos. Código `1`: falha, leia `event.summary` ou `error`. Código `3`: o worker ainda está trabalhando; avise o usuário e encerre o turno de novo, sem repetir a consulta.
+  4. Em tarefas encadeadas com `--depends-on`, passe `--wake=false` nas intermediárias cujo resultado o usuário não precisa ver: cada aviso é um turno do modelo.
 - **Codex síncrono** (só se o usuário pedir para esperar no chat): rode sem `--detach`. Abra o comando com `yield_time_ms: 30000` e, enquanto ele roda, use apenas `write_stdin` vazio (`chars: ""`) com `yield_time_ms: 300000`. Entre uma consulta e outra, não escreva mensagens nem rode outros comandos.
-- Nos dois casos do Codex, **execute fora do sandbox** (peça aprovação ou escalação): dentro do sandbox a ponte não consegue gravar o estado em `%LOCALAPPDATA%\SimpleOrchestrator` nem abrir a janela do worker (`Access is denied`).
+- Nos dois casos do Codex, **execute o `delegate` fora do sandbox** (peça aprovação ou escalação): dentro do sandbox a ponte não consegue gravar o estado em `%LOCALAPPDATA%\SimpleOrchestrator` nem abrir a janela do worker (`Access is denied`).
 - Se o chat atual já tiver muito contexto, sugira ao usuário delegar a partir de um chat novo e enxuto.
 
 ### Várias delegações ao mesmo tempo

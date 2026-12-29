@@ -82,3 +82,16 @@ Binário compilado da branch `feat/worktree-and-dependencies`, janelas interativ
 - A mudança não commitada apareceu nas três cópias; o arquivo original ficou intacto.
 - Os três patches mexem em linhas vizinhas: depois de aplicar o primeiro, `git apply` recusou os outros sem alterar o arquivo.
 - No Codex, passou cerca de 1 min entre abrir a janela e começar a sessão. O `config.toml` dele ganhou `trust_level = "trusted"` para a pasta do repositório original, e não para a do worktree; o provável é que a janela tenha esperado a resposta à pergunta de confiança.
+
+## Aviso automático ao chat do Codex (29/12/2026)
+
+Codex Desktop 26.1218.6710.0, `codex-cli 0.180.0`, conversa descartável aberta no app, com sandbox somente leitura e `approval_policy: never`. Worker Antigravity (`gemini-helium-low`), binário da branch `feat/wake-codex-chat`.
+
+| Ensaio | Resultado |
+| --- | --- |
+| `codex queue` direto na conversa aberta | O chat respondeu sozinho em 18 s |
+| `delegate --detach`, 1ª versão | O aviso chegou, mas o `collect` não achou o resultado |
+| `delegate --detach`, com `--state-dir` no comando | Aviso 17 s depois do fim do worker; resposta correta aos 42 s, sem intervenção |
+
+- Causa da falha: no sandbox do Codex Desktop, `%LOCALAPPDATA%` vira uma pasta privada do app (`Packages\openai.codex_…\AC\#!sandbox.{…}`). Em `codex sandbox`, fora do app, ela não muda, e o mesmo comando funciona.
+- Não testado: conversa fechada, chat ocupado, TUI do Codex, macOS e Linux.
