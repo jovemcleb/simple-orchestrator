@@ -12,6 +12,7 @@ import (
 	"github.com/jovemcleb/simple-orchestrator/internal/protocol"
 	"github.com/jovemcleb/simple-orchestrator/internal/queue"
 	"github.com/jovemcleb/simple-orchestrator/internal/store"
+	"github.com/jovemcleb/simple-orchestrator/internal/worktree"
 )
 
 type WorkerResult struct {
@@ -38,6 +39,9 @@ type Engine struct {
 	monitor                  *monitor.Monitor
 	queue                    *queue.Queue
 	onQueued                 func(msg string)
+	removeUnchanged          bool
+	summaryPath              func(runKey, runID, taskID, attemptID string) string
+	depPoll, depGrace        time.Duration
 }
 
 func NewEngine(st *store.Store, workers map[protocol.Provider]WorkerRunner) *Engine {
@@ -49,6 +53,8 @@ func NewEngine(st *store.Store, workers map[protocol.Provider]WorkerRunner) *Eng
 		workers:       workers,
 		activeWorkers: make(map[string]int),
 		closingRuns:   make(map[string]bool),
+		depPoll:       time.Second,
+		depGrace:      30 * time.Second,
 	}
 }
 
@@ -67,6 +73,30 @@ func (e *Engine) SetQueue(q *queue.Queue, onQueued func(msg string)) {
 	e.queue, e.onQueued = q, onQueued
 }
 
+// SetRemoveUnchangedWorktrees drops a worktree the worker did not change. Leave it
+// off when the worker's window stays open, because it still uses the folder.
+func (e *Engine) SetRemoveUnchangedWorktrees(on bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.removeUnchanged = on
+}
+
+// SetSummaryPath tells where the full summary of an attempt is saved, so a
+// dependent task can be pointed to it when the text passed on is cut.
+func (e *Engine) SetSummaryPath(f func(runKey, runID, taskID, attemptID string) string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.summaryPath = f
+}
+
+// tell reports a wait in the live log and to the caller.
+func (e *Engine) tell(live *monitor.Log, msg string) {
+	live.Line(msg)
+	if e.onQueued != nil {
+		e.onQueued(msg)
+	}
+}
+
 // waitTurn blocks until the provider has a free slot. No model is called (R06).
 func (e *Engine) waitTurn(ctx context.Context, provider protocol.Provider, live *monitor.Log) (release func(), err error) {
 	if e.queue == nil {
@@ -75,11 +105,7 @@ func (e *Engine) waitTurn(ctx context.Context, provider protocol.Provider, live 
 	var queuedAt time.Time
 	release, err = e.queue.Acquire(ctx, string(provider), func(limit int) {
 		queuedAt = time.Now()
-		msg := fmt.Sprintf("Na fila: o limite de %d worker(s) %s ao mesmo tempo foi atingido; a tarefa começa quando houver vaga.", limit, provider)
-		live.Line(msg)
-		if e.onQueued != nil {
-			e.onQueued(msg)
-		}
+		e.tell(live, fmt.Sprintf("Na fila: o limite de %d worker(s) %s ao mesmo tempo foi atingido; a tarefa começa quando houver vaga.", limit, provider))
 	})
 	if err != nil {
 		return nil, fmt.Errorf("a tarefa não começou: %w", err)
@@ -128,6 +154,19 @@ func (e *Engine) Delegate(ctx context.Context, cmd protocol.CommandEnvelope) (pr
 		return protocol.Event{}, false, fmt.Errorf("run %q is completing or completed; rejecting new work", cmd.RunID)
 	}
 
+	// Other bridge processes see this attempt as running until its event is saved.
+	inactive, err := e.store.MarkActive(ctx, cmd.RunID, cmd.TaskID, cmd.AttemptID, cmd.DependsOn)
+	if err != nil {
+		e.mu.Unlock()
+		return protocol.Event{}, false, err
+	}
+	defer inactive()
+	// Another process may have finished this attempt before the mark was ours.
+	if snap, err = e.store.LoadSnapshot(cmd.RunID); err != nil {
+		e.mu.Unlock()
+		return protocol.Event{}, false, err
+	}
+
 	// Check if this exact attempt already produced a terminal event (idempotency / duplicate guard).
 	for _, entry := range snap.Outbox {
 		if entry.Event.TaskID == cmd.TaskID && entry.Event.AttemptID == cmd.AttemptID &&
@@ -164,20 +203,49 @@ func (e *Engine) Delegate(ctx context.Context, cmd protocol.CommandEnvelope) (pr
 		}
 	}
 
-	release, err := e.waitTurn(ctx, cmd.WorkerProvider, live)
-	if err != nil {
-		// The worker never ran, so no terminal event is recorded and the same
-		// attempt can be sent again.
+	// The worker never ran, so no terminal event is recorded and the same attempt
+	// can be sent again.
+	notStarted := func(err error) (protocol.Event, bool, error) {
 		live.Finish(string(protocol.StatusFailed), "", err.Error(), "", err)
 		return protocol.Event{}, false, err
 	}
-	defer release()
 
-	// Execute worker and wait via OS process/context without any LLM polling during wait (R06).
-	res, runErr := runner.RunTask(ctx, cmd)
+	var res WorkerResult
+	var isolated *protocol.Worktree
+	results, runErr := e.waitDependencies(ctx, cmd, live)
+	var failed *dependencyFailedError
+	if runErr != nil && !errors.As(runErr, &failed) {
+		return notStarted(runErr)
+	}
+	if runErr == nil {
+		release, err := e.waitTurn(ctx, cmd.WorkerProvider, live)
+		if err != nil {
+			return notStarted(err)
+		}
+		defer release()
+
+		task := cmd
+		task.Spec.Prompt = joinPrompt(cmd.Spec.Prompt, e.dependencyContext(cmd, results))
+		var wt *worktree.Worktree
+		if cmd.Worktree {
+			if wt, err = worktree.Create(ctx, cmd.Workspace, e.store.BaseDir(), strings.Join([]string{cmd.RunID, cmd.TaskID, cmd.AttemptID}, "-")); err != nil {
+				return notStarted(err)
+			}
+			live.Line("Cópia isolada do projeto: " + wt.Path)
+			task.Workspace = wt.Dir
+			task.Spec.Prompt = joinPrompt(task.Spec.Prompt, worktreeNotice(cmd.Workspace, wt.Dir))
+		}
+
+		// Execute worker and wait via OS process/context without any LLM polling during wait (R06).
+		res, runErr = runner.RunTask(ctx, task)
+		if wt != nil {
+			isolated = wt.Finish(ctx, e.removeUnchanged)
+		}
+	}
 	live.Finish(string(res.Status), res.ObservedModel, res.Summary, formatUsage(res.Usage), runErr)
 
 	ev := buildWorkerEvent(cmd, res, runErr)
+	ev.Worktree = isolated
 	entry, duplicate, err := e.store.RecordBeforeSend(ev)
 	if err != nil {
 		return protocol.Event{}, false, err

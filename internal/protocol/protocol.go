@@ -406,6 +406,8 @@ type CommandEnvelope struct {
 	Profile          Profile       `json:"profile,omitempty"`
 	Spec             TaskSpec      `json:"spec,omitempty"`
 	Question         string        `json:"question,omitempty"`
+	Worktree         bool          `json:"worktree,omitempty"`   // run the worker in its own git worktree
+	DependsOn        []string      `json:"depends_on,omitempty"` // task IDs of the same run that must succeed first
 }
 
 func (c CommandEnvelope) EffectiveChatTitle() string {
@@ -451,6 +453,14 @@ func (c *CommandEnvelope) Validate() error {
 		if err := c.Spec.Validate(); err != nil {
 			return err
 		}
+		for _, dep := range c.DependsOn {
+			if strings.TrimSpace(dep) == "" || dep == c.TaskID {
+				return fmt.Errorf("invalid dependency %q for task %q", dep, c.TaskID)
+			}
+		}
+		if c.Worktree && (c.WorkerSessionID != "" || c.WorkerChat != "" || c.WorkerProject != "") {
+			return errors.New("--worktree starts a new chat in a new folder and cannot be combined with --worker-session, --worker-chat or --worker-project; to continue a chat created in a worktree, pass its path in --workspace")
+		}
 		if c.Profile.Provider == "" {
 			c.Profile.Provider = c.WorkerProvider
 		}
@@ -487,6 +497,20 @@ type Event struct {
 	OccurredAt           time.Time   `json:"occurred_at"`
 	Usage                *Usage      `json:"usage,omitempty"`   // this turn only
 	Resumed              bool        `json:"resumed,omitempty"` // the worker continued an existing chat
+	Worktree             *Worktree   `json:"worktree,omitempty"`
+}
+
+// Worktree describes the isolated copy a worker ran in and what it changed there.
+// Path and Branch are empty when the unchanged copy was already removed.
+type Worktree struct {
+	Repo      string `json:"repo"`
+	Path      string `json:"path,omitempty"`
+	Branch    string `json:"branch,omitempty"`
+	Base      string `json:"base"`
+	Changed   bool   `json:"changed"`
+	DiffStat  string `json:"diff_stat,omitempty"`
+	PatchFile string `json:"patch_file,omitempty"` // relative to Repo, for git apply
+	Error     string `json:"error,omitempty"`
 }
 
 func (e *Event) NormalizeModels() {
