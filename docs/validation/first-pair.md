@@ -44,4 +44,4 @@ Achado adicional: a TUI do Codex pode abrir diálogos (por exemplo, "Approaching
 
 - As maestras foram as CLIs (`codex exec`, `agy -p`), não as UIs Codex Desktop e Antigravity IDE. Os mecanismos testados (sandbox do Codex, `run_command`/job do AGY) são os mesmos que as UIs usam para comandos, mas a validação visual nas UIs continua como gate próprio (T12).
 - O que o usuário digitar na janela depois do primeiro turno não entra no resultado.
-- Uso de tokens só é informado em chats novos (os contadores são cumulativos por sessão).
+- Uso de tokens só era informado em chats novos (os contadores são cumulativos por sessão). Desde 29/12/2026 a ponte informa também o do turno retomado.

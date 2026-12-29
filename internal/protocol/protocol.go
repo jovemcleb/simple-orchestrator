@@ -485,7 +485,8 @@ type Event struct {
 	ObservedModel        string      `json:"observed_model"`
 	ArtifactRefs         []string    `json:"artifact_refs,omitempty"`
 	OccurredAt           time.Time   `json:"occurred_at"`
-	Usage                *Usage      `json:"usage,omitempty"`
+	Usage                *Usage      `json:"usage,omitempty"`   // this turn only
+	Resumed              bool        `json:"resumed,omitempty"` // the worker continued an existing chat
 }
 
 func (e *Event) NormalizeModels() {

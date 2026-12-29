@@ -400,10 +400,11 @@ type tracker struct {
 	failure       string
 	usage         protocol.Usage
 	hasUsage      bool
+	countedUsage  map[string]protocol.Usage // by message ID, from the session file
 }
 
 func newTracker(requestedModel string) *tracker {
-	return &tracker{requestedModel: requestedModel}
+	return &tracker{requestedModel: requestedModel, countedUsage: map[string]protocol.Usage{}}
 }
 
 func (t *tracker) decided() bool {
@@ -593,6 +594,7 @@ func (t *tracker) feedSessionLine(line []byte) {
 		Error             string `json:"error"`
 		APIErrorStatus    int    `json:"api_error_status"`
 		Message           *struct {
+			ID         string `json:"id"`
 			Model      string `json:"model"`
 			StopReason string `json:"stop_reason"`
 			Content    []struct {
@@ -631,11 +633,17 @@ func (t *tracker) feedSessionLine(line []byte) {
 
 	if ev.Message.Usage != nil {
 		u := ev.Message.Usage.toProtocol()
-		t.usage.InputTokens += u.InputTokens
-		t.usage.OutputTokens += u.OutputTokens
-		t.usage.ThinkingTokens += u.ThinkingTokens
-		t.usage.CacheReadTokens += u.CacheReadTokens
-		t.usage.TotalTokens += u.TotalTokens
+		// Each content block is its own line and repeats the message usage, so a
+		// repeated message only adds what changed.
+		counted := t.countedUsage[ev.Message.ID]
+		if ev.Message.ID != "" {
+			t.countedUsage[ev.Message.ID] = u
+		}
+		t.usage.InputTokens += u.InputTokens - counted.InputTokens
+		t.usage.OutputTokens += u.OutputTokens - counted.OutputTokens
+		t.usage.ThinkingTokens += u.ThinkingTokens - counted.ThinkingTokens
+		t.usage.CacheReadTokens += u.CacheReadTokens - counted.CacheReadTokens
+		t.usage.TotalTokens += u.TotalTokens - counted.TotalTokens
 		t.hasUsage = true
 	}
 
